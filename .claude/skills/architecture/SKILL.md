@@ -40,12 +40,14 @@ For each sample:
 1. Smooth the ratio slope, link, makeup, and bypass values (10 ms).
 2. For each channel, replace a non-finite input with 0, and write it to the
    delay line.
-3. For each channel, take the largest absolute value of the last 5 ms
-   (`SlidingMax`) and update the loop gain with it (`update_gain()`). The gain
-   from before the update applies to the current sample, as in the paper.
+3. For each channel, take the largest absolute value of the last 5 ms, or of the
+   lookahead if that is longer (`SlidingMax`), and update the loop gain with it
+   (`update_gain()`). The gain from before the update applies to the current
+   sample, as in the paper.
 4. Link: move the reduction of each channel, in dB, toward the larger one.
 5. Ratio: multiply the reduction by `1 - 1/ratio`.
-6. Apply the reduction and the makeup gain to the sample from 5 ms ago.
+6. Apply the reduction and the makeup gain to the delayed sample. The delay is the
+   lookahead: 0, 1, 2, 5, or 10 ms.
 
 The loop brings the level to the threshold, and its gain is at most 1. The ratio
 is applied outside the loop.
@@ -53,11 +55,19 @@ is applied outside the loop.
 ## Rules to keep
 
 - **Threads:** `prepare()` allocates memory, so never call it on the audio
-  thread. `reset()`, `set_params()`, and `process()` do not allocate, lock, or do
-  I/O. Call `set_params()` on the audio thread between `process()` calls, or
-  while no audio is running.
-- **Latency:** the delay is 5 ms and depends on the sample rate. CLAP reports it
-  in samples and AUv2 in seconds.
+  thread. `reset()`, `set_params()`, `set_lookahead()`, and `process()` do not
+  allocate, lock, or do I/O. Call `set_params()` and `set_lookahead()` on the
+  audio thread between `process()` calls, or while no audio is running.
+- **Latency:** the delay is the lookahead, and its length in samples depends on
+  the sample rate. CLAP reports it in samples and AUv2 in seconds.
+- **Lookahead:** it is a parameter, but not a field of `CompressorParams`, because
+  a change also changes the latency and clears the audio and the gain. The
+  wrappers read it with `lookahead_ms()` and pass it to `prepare()` or
+  `set_lookahead()`. In CLAP the latency must not change while the plugin is
+  active, so a change only requests a restart.
+- **Calls to the AUv2 host:** do not call `PropertyChanged()` on the audio thread.
+  The audio thread triggers `m_latency_source`, whose handler runs on the main
+  thread.
 - **Bypass:** the core handles it and keeps the delay. CLAP uses a parameter (ID
   1000). AUv2 uses the host's bypass property, and `ShouldBypassEffect()` returns
   false so that the base class does not skip the delay.
@@ -74,6 +84,8 @@ is applied outside the loop.
 | --- | --- | --- |
 | Parameter storage | `std::atomic<double>` array in `Plugin` | AudioUnitSDK |
 | Changes within a block | `plugin_process()` splits the block at each event | The base class splits the block |
+| A new lookahead applies | In `plugin_activate()`, after `request_restart()` | In `ProcessBufferLists()`, at the next block |
+| Automation of the lookahead | Not offered | Cannot be forbidden; marked `NonRealTime` |
 | Saved state | Own format: header, then ID and value pairs | AudioUnitSDK |
 | `prepare()` is called in | `plugin_activate()` | `Initialize()` |
 | Tail | Reported, same as the latency | Not reported (`auval` gives a warning) |
@@ -106,6 +118,10 @@ is applied outside the loop.
   `kParamSpecs`, add a field to `CompressorParams`, set it in `make_params()`,
   and use it in `Compressor`. Both wrappers then show it and save it. Add a test
   and update the parameter table in the design memo.
+- **Add a lookahead choice:** append to `kLookaheadChoicesMs`, because projects
+  store the index. If it is longer than 10 ms, also change `kMaxLookaheadMs`.
+- **Add a parameter with a list of choices:** use `Unit::kChoice`. The text
+  functions of both wrappers know only the list of Lookahead, so extend them.
 - **Add a unit:** extend `Unit`, `unit_text()` (CLAP), and `UnitOf()` (AUv2).
 - **Change the algorithm:** change only `compressor.h`, with a test in
   `tests/test_core.cpp`.

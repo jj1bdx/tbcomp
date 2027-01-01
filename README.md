@@ -5,8 +5,8 @@ Its gain control is based on the automatic gain control (AGC) algorithm of
 Tisserand and Berviller [1], with a threshold and a ratio added. The name comes
 from the names of the two authors.
 
-- 5 ms lookahead, reported to the host as latency
-- Peak detection with a hold of the same length
+- Selectable lookahead from 0 to 10 ms, reported to the host as latency
+- Peak detection with a hold of 5 ms, or 10 ms with the 10 ms lookahead
 - Adjustable stereo link and hold time
 - Bypass that keeps the delay, so the timing does not change
 - Algorithm in plain C++, with no dependencies other than the standard library
@@ -31,6 +31,7 @@ drums.
 | Stereo Link | 0 to 100% | 100% | 0%: separate gain for each channel; 100%: same gain for both |
 | Makeup | 0 to 24 dB | 0 dB | Gain added after the compression |
 | Hold | 0 to 1000 ms | 0 ms | Time before the gain may rise after a loud part |
+| Lookahead | 0, 1, 2, 5, or 10 ms | 5 ms | How far the gain control is ahead of the sound |
 
 The CLAP version also has a Bypass parameter. The AUv2 version uses the bypass
 function of the host.
@@ -38,6 +39,20 @@ function of the host.
 Attack and Release are time constants of the AGC loop, so they do not act
 exactly like the controls of other compressors with the same values. The
 [design memo](doc/first-design-memo-20270101.md) explains the difference.
+
+### Lookahead
+
+The lookahead delays the sound, so that the gain can fall before a loud sound
+reaches the output. A longer lookahead reduces the start of a loud sound more,
+and a shorter one has less latency. At 0 ms, the start of every loud sound passes
+without reduction, which can be heard as a click.
+
+Use Lookahead as a setting, not as a control to change during a performance:
+
+- AUv2: a change interrupts the sound for up to 10 ms. Ableton Live 12 corrects
+  its delay compensation while it is playing. Do not automate this parameter.
+- CLAP: the plugin asks the host for a restart, and the change takes effect after
+  it. The host cannot automate this parameter.
 
 ## Build
 

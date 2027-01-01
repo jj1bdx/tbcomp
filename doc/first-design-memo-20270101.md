@@ -3,7 +3,8 @@
 Date: 2027-01-01
 
 This memo describes the design of tbcomp and the work done for its first
-version, up to commit `3bc9833`.
+version, up to commit `3bc9833`. The selectable lookahead was added afterwards,
+in commit `aaf69f8`.
 
 ## 1. Overview
 
@@ -74,9 +75,23 @@ gave none.
 
 ### 2.3 Lookahead and peak hold
 
-The audio is delayed by 5 ms, and the loop receives the largest absolute sample
-value of the last 5 ms. The gain can therefore fall before a loud sound reaches
-the output. The plugin reports the delay to the host as latency.
+The audio is delayed by the lookahead, and the loop receives the largest absolute
+sample value of the last 5 ms, or of the lookahead if that is longer. The gain
+can therefore fall before a loud sound reaches the output. The plugin reports the
+delay to the host as latency.
+
+The user selects a lookahead of 0, 1, 2, 5, or 10 ms. The default is 5 ms, which
+was the fixed value in the first version. A longer lookahead reduces the first
+sample of a loud sound more. For a jump from -40 to 0 dB, with the threshold at
+-20 dB and a 4:1 ratio, the full reduction is 15 dB:
+
+| Lookahead | Reduction, attack 1 ms | Reduction, attack 10 ms |
+| --- | --- | --- |
+| 0 ms | 0.00 dB | 0.00 dB |
+| 1 ms | 13.65 dB | 7.74 dB |
+| 2 ms | 14.57 dB | 9.65 dB |
+| 5 ms | 14.98 dB | 12.04 dB |
+| 10 ms | 15.00 dB | 13.54 dB |
 
 The peak hold is a departure from the paper, where the loop needs no separate
 level detector. It was chosen for these reasons:
@@ -91,6 +106,21 @@ level detector. It was chosen for these reasons:
 
 The disadvantage is that material with high peaks is compressed more than with a
 detector that measures average power.
+
+The peak hold does not get shorter than 5 ms with a shorter lookahead, because
+that would increase the distortion at low frequencies. With a 50 Hz sine, no
+lookahead, a 10 ms attack, and a 200 ms release, total harmonic distortion is
+0.042% with the 5 ms hold and 0.272% without it.
+
+A new lookahead clears the delayed audio and the gain, and takes effect in a
+different way in each format:
+
+- **CLAP:** the latency must be constant while the plugin is active, so the
+  plugin asks the host for a restart and applies the new value then. The host
+  cannot automate the parameter.
+- **AUv2:** the plugin cannot ask for a restart. It applies the new value at the
+  next audio block, which interrupts the sound for the length of the new
+  lookahead, and then tells the host about the new latency on the main thread.
 
 ### 2.4 Attack, release, and hold
 
@@ -117,7 +147,7 @@ same gain, so the stereo image does not move.
 - Ratio, stereo link, makeup gain, and bypass are smoothed with a time constant
   of 10 ms, to prevent clicks. The threshold needs no smoothing, because the
   loop follows it at the attack or release rate.
-- Bypass keeps the 5 ms delay, so the timing does not change.
+- Bypass keeps the delay, so the timing does not change.
 - Input samples that are NaN or infinite are treated as silence. The gain
   returns to 1 if it is ever not finite. Parameter values that are not finite
   are replaced by the default.
@@ -136,6 +166,7 @@ These checks are the reason that the project must never be compiled with
 | 4 | Stereo Link | 0 to 100% | 100% |
 | 5 | Makeup | 0 to 24 dB | 0 dB |
 | 6 | Hold | 0 to 1000 ms | 0 ms |
+| 7 | Lookahead | 0, 1, 2, 5, or 10 ms, stored as an index from 0 to 4 | 5 ms |
 
 The CLAP version also has a Bypass parameter, with ID 1000. The AUv2 version
 supports the standard bypass property instead.
@@ -189,6 +220,7 @@ result with one-pole filters.
 | 6. Ableton Live | none | Tested the AUv2 version in Ableton Live 12 |
 | 7. Listening | `bac69a9` | Compared the new core with the prototype, and chose the defaults |
 | 8. Names and identifiers | `216da9a`, `3bc9833` | Renamed the private members in the code, without a change in the compiled code, and changed the vendor identifiers and the description |
+| 9. Lookahead | `aaf69f8` | Made the lookahead selectable |
 
 ## 6. Results
 
@@ -241,19 +273,34 @@ These checks used the 200 ms default release and the identifiers in section 4.
 The tests in sections 6.2 and 6.3 were not repeated. The change of identifiers
 did not affect the audio processing code.
 
+### 6.5 Checks of the selectable lookahead
+
+| Check | Result |
+| --- | --- |
+| Core test | All 118 checks pass on arm64, on x86_64 under Rosetta, and with the sanitizers |
+| Output at 5 ms compared with the core before the change | Identical |
+| `clap-validator` 0.4.1, CLAP version | 33 passed, 0 failed, 0 warnings, 11 skipped |
+| Small test hosts, both formats | The measured delay matches the reported latency for all five values |
+| `auval`, AUv2 version | Passed |
+| Ableton Live 12: list of choices | Live shows the five choices |
+| Ableton Live 12: set from before the change | Opens with 5 ms |
+| Ableton Live 12: change during playback | Delay compensation is correct for all five values |
+| Ableton Live 12: saving and reopening a set | The value is kept, and delay compensation is correct |
+
 ## 7. Open items
 
 Not tested:
 
 - Speech and drums
+- The sound with lookahead values other than 5 ms
+- Automation of the lookahead in an AUv2 host
 - The CLAP version in a real host, because Ableton Live does not load CLAP
   plugins
 
 Not in the first version:
 
 - A window with a gain reduction meter
-- Adjustable lookahead, sidechain input, soft knee, and detection of average
-  power
+- Sidechain input, soft knee, and detection of average power
 - Automatic makeup gain
 - VST3 and AUv3 formats, and versions for Windows and Linux
 - Developer ID signing and notarization
