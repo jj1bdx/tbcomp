@@ -9,10 +9,11 @@ Detailed guidance lives in project skills under `.claude/skills/`, loaded on dem
 
 ## Critical constraint
 
-**Never add `-ffast-math`** to `OPTIMIZATION_FLAGS`. It enables
-`-menable-no-nans`, which silently breaks the multipath filter's abnormality
-detection (checked in `MultipathFilter`). The current flags are
-`-O3 -ftree-vectorize`.
+**Never add `-ffast-math`** to C++ compilation flags. It enables
+`-menable-no-nans` and `-menable-no-infs`, which let the compiler remove
+`std::isfinite()` checks without a warning. The compressor's gain loop needs
+these checks to recover from NaN and infinity. Use the CMake Release default,
+`-O3 -DNDEBUG`, which already includes vectorization in Clang.
 
 Use only American English spelling for documentation.
 
