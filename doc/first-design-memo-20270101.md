@@ -188,7 +188,8 @@ line with the version number.
 | `src/clap/` | CLAP wrapper and its `Info.plist` template |
 | `src/au/` | AUv2 wrapper, its view (`view_au.mm`, Objective-C++), and its `Info.plist` template |
 | `tests/test_core.cpp` | Core test, which needs no host or SDK |
-| `CMakeLists.txt` | Build of the test and both plugins |
+| `tests/test_clap.cpp`, `tests/test_au.mm`, `tests/test_view.mm` | Tests that load the built plugins and act as their hosts |
+| `CMakeLists.txt` | Build of both plugins and the tests |
 
 - **Language:** C++23 for the whole project, because AudioUnitSDK 1.4.0 requires
   it.

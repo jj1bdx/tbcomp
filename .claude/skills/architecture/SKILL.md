@@ -27,14 +27,16 @@ src/clap/compressor_clap.cpp    src/au/compressor_au.cpp, view_au.mm
 - **Wrappers (`src/clap/`, `src/au/`):** they pass audio, parameters, bypass, and
   latency between the host and the core. Do not put audio processing here. The
   two wrappers do not depend on each other.
-- **Test (`tests/test_core.cpp`):** tests the core without a host or an SDK.
+- **Tests (`tests/`):** `test_core.cpp` tests the core without a host or an SDK.
+  `test_clap.cpp`, `test_au.mm`, and `test_view.mm` load the built plugins and act
+  as their hosts. They do not use the installed versions.
 - **External code:** only the CLAP headers and Apple's AudioUnitSDK, which
   `CMakeLists.txt` downloads at pinned commits.
 
 In CLAP the plugin has no window, and the host shows the controls. In AUv2,
 `src/au/view_au.mm` provides a view: Apple's `AUGenericView`, which shows all
 parameters without further code, and a line with the version number. It is the
-only Objective-C++ file. `view_au.h` contains no Objective-C.
+only Objective-C++ file in `src/`. `view_au.h` contains no Objective-C.
 
 ## Signal flow in `Compressor::process()`
 
@@ -128,7 +130,8 @@ is applied outside the loop.
 - **Add a parameter:** append to `ParamId` (before `kParamCount`) and to
   `kParamSpecs`, add a field to `CompressorParams`, set it in `make_params()`,
   and use it in `Compressor`. Both wrappers then show it and save it. Add a test
-  and update the parameter table in the design memo.
+  and update the parameter table in the design memo. Also change the numbers of
+  parameters and sliders that `test_clap.cpp` and `test_view.mm` expect.
 - **Add a lookahead choice:** append to `kLookaheadChoicesMs`, because projects
   store the index. If it is longer than 10 ms, also change `kMaxLookaheadMs`.
 - **Add a parameter with a list of choices:** use `Unit::kChoice`. The text
@@ -153,14 +156,20 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 cmake --build build
-ctest --test-dir build --output-on-failure
-clap-validator validate build/tbcomp.clap
+ctest --test-dir build --output-on-failure -j5
 ```
 
 - `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` writes `build/compile_commands.json`, from
   which clangd reads the compiler flags (see `.clangd`).
-- `-DTBCOMP_SANITIZE=ON` builds the core test with sanitizers. Use a separate
-  build directory for it.
+- `ctest` also runs `clap-validator` if CMake finds it. The view test needs a login
+  session with a screen.
+- `-DTBCOMP_SANITIZE=address` builds the plugins and the tests with the address
+  and undefined-behavior sanitizers, and `-DTBCOMP_SANITIZE=thread` with the thread
+  sanitizer. Use a separate build directory for each. After a change of a wrapper
+  that concerns threads, run the tests with `thread`, because the normal build
+  does not find errors between threads.
+- `tests/tsan.supp` lists the known races in the AudioUnitSDK. Do not add races of
+  this project to it.
 - `auval -v aufx Tbcp BDXt` checks the AUv2 version. The component must be in
   `~/Library/Audio/Plug-Ins/Components/`. Inside `tmux`, `auval` does not find
   the plugin, so ask the user to run it in a normal terminal window. Ask for it
