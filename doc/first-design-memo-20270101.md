@@ -3,7 +3,7 @@
 Date: 2027-01-01
 
 This memo describes the design of tbcomp and the work done for its first
-version, up to commit `bac69a9`.
+version, up to commit `3bc9833`.
 
 ## 1. Overview
 
@@ -170,8 +170,9 @@ supports the standard bypass property instead.
 
 Saved projects refer to these identifiers, so they must not change.
 
-The vendor part of these identifiers was changed on 2027-01-01, after the tests
-in this memo. Projects saved before the change do not find the renamed plugin.
+The vendor part of these identifiers was changed on 2027-01-01, after the
+listening test. Section 6.4 lists the checks that were repeated. Projects saved
+before the change do not find the renamed plugin.
 
 ## 5. Development
 
@@ -187,6 +188,7 @@ result with one-pole filters.
 | 5. AUv2 wrapper | `04d60f4` | Removed the compiler warnings and validated the plugin |
 | 6. Ableton Live | none | Tested the AUv2 version in Ableton Live 12 |
 | 7. Listening | `bac69a9` | Compared the new core with the prototype, and chose the defaults |
+| 8. Names and identifiers | `216da9a`, `3bc9833` | Renamed the private members in the code, without a change in the compiled code, and changed the vendor identifiers and the description |
 
 ## 6. Results
 
@@ -199,8 +201,9 @@ result with one-pole filters.
 | `auval` 1.10.0, AUv2 version | Passed, with one warning: the recommended Tail Time property is not supported |
 | Processing time of the core | About 30 ns per stereo frame, against 38 ns for the prototype |
 
-`auval` was run before the default release was changed from 100 to 200 ms, and
-was not repeated. The processing time was also measured before that change.
+The processing time was measured before the default release was changed from 100
+to 200 ms. `auval` was run before that change, and again after it with the new
+identifiers (section 6.4).
 
 `auval` did not find the plugin when it was started inside `tmux`. It worked in
 a normal terminal window.
@@ -223,6 +226,20 @@ pumping is expected from compression. The new core was preferred.
 
 Based on this test, the default attack stays at 10 ms and the default release
 changed from 100 to 200 ms. The default hold stays at 0 ms.
+
+### 6.4 Checks with the new identifiers
+
+These checks used the 200 ms default release and the identifiers in section 4.
+
+| Check | Result |
+| --- | --- |
+| Core test | Passed |
+| `clap-validator` 0.4.1, CLAP version | 33 passed, 0 failed, 0 warnings, 11 skipped |
+| `auval`, AUv2 version | Passed |
+| Ableton Live 12, AUv2 version | Live finds the plugin |
+
+The tests in sections 6.2 and 6.3 were not repeated. The change of identifiers
+did not affect the audio processing code.
 
 ## 7. Open items
 
