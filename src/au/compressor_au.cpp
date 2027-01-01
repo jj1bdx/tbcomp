@@ -18,7 +18,7 @@ public:
   OSStatus Initialize() override {
     AUSDK_Require_noerr(Base::Initialize());
     UpdateCore();
-    core_.prepare(GetSampleRate()); // allocates the delay line
+    m_core.prepare(GetSampleRate()); // allocates the delay line
     PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
     return noErr;
   }
@@ -34,7 +34,7 @@ public:
   bool ShouldBypassEffect() noexcept AUSDK_RTSAFE override { return false; }
 
   OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
-    core_.reset();
+    m_core.reset();
     return Base::Reset(scope, element);
   }
 
@@ -83,7 +83,7 @@ public:
                          static_cast<const float *>(in.mBuffers[1].mData)};
     float *op[] = {static_cast<float *>(out.mBuffers[0].mData),
                    static_cast<float *>(out.mBuffers[1].mData)};
-    core_.process(ip, op, static_cast<int>(frames));
+    m_core.process(ip, op, static_cast<int>(frames));
     // The delay line can still hold sound when the input is already silent.
     ioActionFlags &=
         ~static_cast<UInt32>(kAudioUnitRenderAction_OutputIsSilence);
@@ -96,7 +96,7 @@ private:
       return GetParameter(static_cast<AudioUnitParameterID>(id));
     });
     p.bypass = IsBypassEffect();
-    core_.set_params(p);
+    m_core.set_params(p);
   }
 
   static AudioUnitParameterUnit UnitOf(dsp::Unit u) {
@@ -113,7 +113,7 @@ private:
     return kAudioUnitParameterUnit_Generic;
   }
 
-  dsp::Compressor core_;
+  dsp::Compressor m_core;
 };
 
 AUSDK_COMPONENT_ENTRY(ausdk::AUBaseFactory, CompressorAU)

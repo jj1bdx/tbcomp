@@ -30,27 +30,27 @@ struct CompressorParams {
 class SlidingMax {
 public:
   void resize(int window) { // allocates
-    entries_.assign(static_cast<size_t>(window), Entry{});
+    m_entries.assign(static_cast<size_t>(window), Entry{});
     clear();
   }
   void clear() {
-    head_ = count_ = 0;
-    now_ = 0;
+    m_head = m_count = 0;
+    m_now = 0;
   }
 
   double push(double v) {
-    const int size = static_cast<int>(entries_.size());
-    if (count_ > 0 && entries_[head_].time + size <= now_) { // too old
-      head_ = (head_ + 1) % size;
-      --count_;
+    const int size = static_cast<int>(m_entries.size());
+    if (m_count > 0 && m_entries[m_head].time + size <= m_now) { // too old
+      m_head = (m_head + 1) % size;
+      --m_count;
     }
     // Smaller, older values can never be the maximum again.
-    while (count_ > 0 && entries_[(head_ + count_ - 1) % size].value <= v) {
-      --count_;
+    while (m_count > 0 && m_entries[(m_head + m_count - 1) % size].value <= v) {
+      --m_count;
     }
-    entries_[(head_ + count_) % size] = {v, now_++};
-    ++count_;
-    return entries_[head_].value;
+    m_entries[(m_head + m_count) % size] = {v, m_now++};
+    ++m_count;
+    return m_entries[m_head].value;
   }
 
 private:
@@ -58,9 +58,9 @@ private:
     double value = 0.0;
     int64_t time = 0;
   };
-  std::vector<Entry> entries_;
-  int head_ = 0, count_ = 0;
-  int64_t now_ = 0;
+  std::vector<Entry> m_entries;
+  int m_head = 0, m_count = 0;
+  int64_t m_now = 0;
 };
 
 class Compressor {
@@ -84,52 +84,53 @@ public:
   // hold in samples; 0 means the lookahead window.
   void prepare(double sample_rate, double lookahead_ms = kLookaheadMs,
                int peak_window = 0) {
-    sample_rate_ = sample_rate;
-    lookahead_ = lookahead_samples(sample_rate, lookahead_ms);
+    m_sample_rate = sample_rate;
+    m_lookahead_samples = lookahead_samples(sample_rate, lookahead_ms);
     for (int ch = 0; ch < kChannels; ++ch) {
-      delay_[ch].resize(static_cast<size_t>(lookahead_) + 1);
-      hold_[ch].resize(peak_window > 0 ? peak_window : lookahead_ + 1);
+      m_delay[ch].resize(static_cast<size_t>(m_lookahead_samples) + 1);
+      m_peak_hold[ch].resize(peak_window > 0 ? peak_window
+                                             : m_lookahead_samples + 1);
     }
     update_coefficients();
     reset();
   }
 
   // How far the output is behind the input. Wrappers report this to the host.
-  int latency_samples() const { return lookahead_; }
+  int latency_samples() const { return m_lookahead_samples; }
 
   // Real-time safe.
   void reset() {
     for (int ch = 0; ch < kChannels; ++ch) {
-      std::fill(delay_[ch].begin(), delay_[ch].end(), 0.0f);
-      hold_[ch].clear();
+      std::fill(m_delay[ch].begin(), m_delay[ch].end(), 0.0f);
+      m_peak_hold[ch].clear();
     }
-    write_ = 0;
+    m_write_index = 0;
     for (int ch = 0; ch < kChannels; ++ch) {
-      gain_[ch] = 1.0;
-      hang_[ch] = 0;
-      reduction_db_[ch] = 0.0;
+      m_loop_gain[ch] = 1.0;
+      m_hold_count[ch] = 0;
+      m_reduction_db[ch] = 0.0;
     }
-    slope_ = slope_target();
-    link_ = params_.link;
-    makeup_db_ = params_.makeup_db;
-    active_ = active_target();
+    m_smoothed_slope = slope_target();
+    m_smoothed_link = m_params.link;
+    m_smoothed_makeup_db = m_params.makeup_db;
+    m_smoothed_active = active_target();
   }
 
   // Real-time safe. Call on the audio thread, between process() calls.
   void set_params(const CompressorParams &p) {
-    params_ = p;
+    m_params = p;
     update_coefficients();
   }
 
   // Real-time safe. in[ch] and out[ch] may be the same buffer.
   void process(const float *const *in, float *const *out, int frames) {
-    const int size = lookahead_ + 1;
+    const int size = m_lookahead_samples + 1;
     for (int i = 0; i < frames; ++i) {
-      fade(slope_, slope_target());
-      fade(link_, params_.link);
-      fade(makeup_db_, params_.makeup_db);
-      fade(active_, active_target());
-      const int read = (write_ + 1) % size; // the oldest sample
+      fade(m_smoothed_slope, slope_target());
+      fade(m_smoothed_link, m_params.link);
+      fade(m_smoothed_makeup_db, m_params.makeup_db);
+      fade(m_smoothed_active, active_target());
+      const int read_index = (m_write_index + 1) % size; // the oldest sample
 
       // 1. Gain loop: the reduction that brings each channel to the threshold.
       // As in the paper, the gain before the update applies to this sample.
@@ -137,48 +138,50 @@ public:
       for (int ch = 0; ch < kChannels; ++ch) {
         // NaN and infinity would stay in the loop, so treat them as silence.
         const float x = std::isfinite(in[ch][i]) ? in[ch][i] : 0.0f;
-        delay_[ch][write_] = x;
-        full_db[ch] = -20.0 * std::log10(gain_[ch]);
+        m_delay[ch][m_write_index] = x;
+        full_db[ch] = -20.0 * std::log10(m_loop_gain[ch]);
         // Hold each peak until the delayed audio reaches it.
-        update_gain(ch, hold_[ch].push(std::fabs(x)));
+        update_gain(ch, m_peak_hold[ch].push(std::fabs(x)));
       }
       const double largest = std::max(full_db[0], full_db[1]);
 
       for (int ch = 0; ch < kChannels; ++ch) {
         // 2. Stereo link: move each channel towards the larger reduction.
-        const double linked = full_db[ch] + link_ * (largest - full_db[ch]);
+        const double linked =
+            full_db[ch] + m_smoothed_link * (largest - full_db[ch]);
         // 3. Ratio: apply only part of the reduction.
-        reduction_db_[ch] = slope_ * linked;
-        // 4. Apply the gain to the audio from lookahead_ samples ago.
-        const double gain =
-            std::pow(10.0, active_ * (makeup_db_ - reduction_db_[ch]) / 20.0);
-        out[ch][i] = static_cast<float>(delay_[ch][read] * gain);
+        m_reduction_db[ch] = m_smoothed_slope * linked;
+        // 4. Apply the gain to the audio from m_lookahead_samples ago.
+        const double gain = std::pow(
+            10.0, m_smoothed_active *
+                      (m_smoothed_makeup_db - m_reduction_db[ch]) / 20.0);
+        out[ch][i] = static_cast<float>(m_delay[ch][read_index] * gain);
       }
-      write_ = read;
+      m_write_index = read_index;
     }
   }
 
   // Current gain reduction, for a meter. Read on the audio thread.
-  double reduction_db(int ch) const { return reduction_db_[ch]; }
+  double reduction_db(int ch) const { return m_reduction_db[ch]; }
 
 private:
-  // One step of the AGC loop. gain_ stays above 0 and at most 1, so that levels
-  // below the threshold are not changed.
+  // One step of the AGC loop. m_loop_gain stays above 0 and at most 1, so that
+  // levels below the threshold are not changed.
   void update_gain(int ch, double peak) {
-    double &g = gain_[ch];
-    const double y = g * peak * inverse_threshold_;
+    double &g = m_loop_gain[ch];
+    const double y = g * peak * m_inverse_threshold;
     const double e = 1.0 - y * y; // negative: the level is above the threshold
     // Restart the hold at the target too (within 0.004 dB). A gain that has
     // risen to its settled value never takes the level above the target.
-    if (hold_samples_ > 0 && e < 1e-3) {
-      hang_[ch] = hold_samples_;
+    if (m_hold_samples > 0 && e < 1e-3) {
+      m_hold_count[ch] = m_hold_samples;
     }
     if (e < 0.0) {
-      g *= std::max(1.0 + attack_rate_ * e, kMinRatio);
-    } else if (hang_[ch] > 0) {
-      --hang_[ch];
+      g *= std::max(1.0 + m_attack_rate * e, kMinRatio);
+    } else if (m_hold_count[ch] > 0) {
+      --m_hold_count[ch];
     } else {
-      g = std::min(g * (1.0 + release_rate_ * e), 1.0);
+      g = std::min(g * (1.0 + m_release_rate * e), 1.0);
     }
     // The input is finite, but a parameter might not be.
     if (!std::isfinite(g)) {
@@ -189,52 +192,52 @@ private:
   // Moves a value towards its target with a time constant of 10 ms, so that
   // parameter changes cause no clicks.
   void fade(double &value, double target) const {
-    value += fade_coef_ * (target - value);
+    value += m_fade_coef * (target - value);
     if (std::fabs(target - value) < 1e-6) {
       value = target;
     }
   }
-  double slope_target() const { return 1.0 - 1.0 / params_.ratio; }
-  double active_target() const { return params_.bypass ? 0.0 : 1.0; }
+  double slope_target() const { return 1.0 - 1.0 / m_params.ratio; }
+  double active_target() const { return m_params.bypass ? 0.0 : 1.0; }
 
   // The factor d of the paper: Ts / (2 * tau).
   double loop_rate(double ms) const {
-    return 1.0 / (2.0 * ms * 0.001 * sample_rate_);
+    return 1.0 / (2.0 * ms * 0.001 * m_sample_rate);
   }
   void update_coefficients() {
-    attack_rate_ = loop_rate(params_.attack_ms);
-    release_rate_ = loop_rate(params_.release_ms);
-    fade_coef_ = 1.0 - std::exp(-1.0 / (0.010 * sample_rate_));
-    inverse_threshold_ = std::pow(10.0, -params_.threshold_db / 20.0);
-    hold_samples_ =
-        static_cast<int>(std::lround(params_.hold_ms * 0.001 * sample_rate_));
-    for (int &hang : hang_) {
-      hang = std::min(hang, hold_samples_); // a shorter hold applies at once
+    m_attack_rate = loop_rate(m_params.attack_ms);
+    m_release_rate = loop_rate(m_params.release_ms);
+    m_fade_coef = 1.0 - std::exp(-1.0 / (0.010 * m_sample_rate));
+    m_inverse_threshold = std::pow(10.0, -m_params.threshold_db / 20.0);
+    m_hold_samples =
+        static_cast<int>(std::lround(m_params.hold_ms * 0.001 * m_sample_rate));
+    for (int &count : m_hold_count) {
+      count = std::min(count, m_hold_samples); // a shorter hold applies at once
     }
   }
 
-  CompressorParams params_;
-  double sample_rate_ = 48000.0;
-  double attack_rate_ = 0.0, release_rate_ = 0.0, fade_coef_ = 1.0;
-  double inverse_threshold_ = 1.0;
-  int hold_samples_ = 0;
+  CompressorParams m_params;
+  double m_sample_rate = 48000.0;
+  double m_attack_rate = 0.0, m_release_rate = 0.0, m_fade_coef = 1.0;
+  double m_inverse_threshold = 1.0;
+  int m_hold_samples = 0;
 
   // Gain loop, one per channel.
-  double gain_[kChannels] = {1.0, 1.0};
-  int hang_[kChannels] = {}; // samples left before the gain may rise
-  double reduction_db_[kChannels] = {};
+  double m_loop_gain[kChannels] = {1.0, 1.0};
+  int m_hold_count[kChannels] = {}; // samples left before the gain may rise
+  double m_reduction_db[kChannels] = {};
 
   // Smoothed parameters.
-  double slope_ = 0.0;
-  double link_ = 1.0;
-  double makeup_db_ = 0.0;
-  double active_ = 1.0; // fades to 0 when bypassed
+  double m_smoothed_slope = 0.0;
+  double m_smoothed_link = 1.0;
+  double m_smoothed_makeup_db = 0.0;
+  double m_smoothed_active = 1.0; // fades to 0 when bypassed
 
-  int lookahead_ = 0;
-  int write_ = 0;
-  std::vector<float> delay_[kChannels] = {std::vector<float>(1),
-                                          std::vector<float>(1)};
-  SlidingMax hold_[kChannels];
+  int m_lookahead_samples = 0;
+  int m_write_index = 0;
+  std::vector<float> m_delay[kChannels] = {std::vector<float>(1),
+                                           std::vector<float>(1)};
+  SlidingMax m_peak_hold[kChannels];
 };
 
 } // namespace dsp
