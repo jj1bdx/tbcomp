@@ -1,0 +1,132 @@
+---
+name: architecture
+description: Architecture of the tbcomp compressor plugin - source layers, signal flow, threading rules, names in C++ code, and where to make a change. Use before writing or changing any C++ code (core, CLAP or AUv2 wrapper, tests), the parameters, or the build, and when asked how the plugin works.
+---
+
+# Architecture of tbcomp
+
+tbcomp is a stereo compressor for macOS, built as a CLAP plugin and an AUv2
+plugin. The gain control is the Tisserand-Berviller AGC loop with a threshold, a
+ratio, and a limit on the gain change. The reasons for the design and the test
+results are in `doc/first-design-memo-20270101.md`.
+
+## Layers
+
+```text
+CLAP host                       AUv2 host
+    |                               |
+src/clap/compressor_clap.cpp    src/au/compressor_au.cpp
+    |                               |
+    +------ src/core/parameters.h --+   parameter table, make_params()
+                    |
+            src/core/compressor.h       dsp::Compressor: all audio processing
+```
+
+- **Core (`src/core/`):** headers only, standard C++ only. Do not include plugin,
+  host, or operating system headers here.
+- **Wrappers (`src/clap/`, `src/au/`):** they pass audio, parameters, bypass, and
+  latency between the host and the core. Do not put audio processing here. The
+  two wrappers do not depend on each other.
+- **Test (`tests/test_core.cpp`):** tests the core without a host or an SDK.
+- **External code:** only the CLAP headers and Apple's AudioUnitSDK, which
+  `CMakeLists.txt` downloads at pinned commits.
+
+The plugin has no window of its own. The host shows the controls.
+
+## Signal flow in `Compressor::process()`
+
+For each sample:
+
+1. Smooth the ratio slope, link, makeup, and bypass values (10 ms).
+2. For each channel, replace a non-finite input with 0, and write it to the
+   delay line.
+3. For each channel, take the largest absolute value of the last 5 ms
+   (`SlidingMax`) and update the loop gain with it (`update_gain()`). The gain
+   from before the update applies to the current sample, as in the paper.
+4. Link: move the reduction of each channel, in dB, toward the larger one.
+5. Ratio: multiply the reduction by `1 - 1/ratio`.
+6. Apply the reduction and the makeup gain to the sample from 5 ms ago.
+
+The loop brings the level to the threshold, and its gain is at most 1. The ratio
+is applied outside the loop.
+
+## Rules to keep
+
+- **Threads:** `prepare()` allocates memory, so never call it on the audio
+  thread. `reset()`, `set_params()`, and `process()` do not allocate, lock, or do
+  I/O. Call `set_params()` on the audio thread between `process()` calls, or
+  while no audio is running.
+- **Latency:** the delay is 5 ms and depends on the sample rate. CLAP reports it
+  in samples and AUv2 in seconds.
+- **Bypass:** the core handles it and keeps the delay. CLAP uses a parameter (ID
+  1000). AUv2 uses the host's bypass property, and `ShouldBypassEffect()` returns
+  false so that the base class does not skip the delay.
+- **Invalid values:** the checks with `std::isfinite()` must stay. They are the
+  reason for the rule against `-ffast-math` in `CLAUDE.md`.
+- **Parameter IDs:** the index in `kParamSpecs` is the ID in both formats. Only
+  append. Saved projects contain the IDs.
+- **Identifiers:** saved projects also refer to the CLAP plugin ID and to the
+  AUv2 type, subtype, and manufacturer. Do not change them unless the user asks.
+
+## Differences between the wrappers
+
+| Subject | CLAP | AUv2 |
+| --- | --- | --- |
+| Parameter storage | `std::atomic<double>` array in `Plugin` | AudioUnitSDK |
+| Changes within a block | `plugin_process()` splits the block at each event | The base class splits the block |
+| Saved state | Own format: header, then ID and value pairs | AudioUnitSDK |
+| `prepare()` is called in | `plugin_activate()` | `Initialize()` |
+| Tail | Reported, same as the latency | Not reported (`auval` gives a warning) |
+
+## Names in C++ code
+
+| Kind | Form | Example |
+|---|---|---|
+| Private data member of a `class` | `m_` + lowercase words | `m_loop_gain` |
+| Public data member of a `struct` | lowercase words | `threshold_db` |
+| Local variable, function parameter | lowercase words | `read_index` |
+| Constant, enumerator | `k` + capitalized words | `kMinRatio` |
+| Type | capitalized words | `SlidingMax` |
+| Function in the core, the CLAP wrapper, and the tests | lowercase words | `update_gain()` |
+| Method in the AUv2 wrapper | capitalized words, like the AudioUnitSDK | `UpdateCore()` |
+
+- Do not end a name with `_`.
+- Put the unit at the end when there is one: `_db`, `_ms`, `_samples`.
+- End a buffer position with `_index`, and a counter with `_count`.
+- Use the word `smoothed` for a value that follows a parameter gradually.
+- Use the word of the user's control for everything that belongs to it: the
+  counter of the Hold parameter is `m_hold_count`.
+- Use a one-letter name only for a symbol of the paper, in a short formula, or
+  for a parameter or local variable of a short function, such as `p` for the
+  plugin pointer and `v` for a value. `i` and `ch` are the loop indices.
+
+## Where to make a change
+
+- **Add a parameter:** append to `ParamId` (before `kParamCount`) and to
+  `kParamSpecs`, add a field to `CompressorParams`, set it in `make_params()`,
+  and use it in `Compressor`. Both wrappers then show it and save it. Add a test
+  and update the parameter table in the design memo.
+- **Add a unit:** extend `Unit`, `unit_text()` (CLAP), and `UnitOf()` (AUv2).
+- **Change the algorithm:** change only `compressor.h`, with a test in
+  `tests/test_core.cpp`.
+- **Change the version number:** it is in `CMakeLists.txt`, in `kDescriptor`
+  (CLAP), and in three entries of `src/au/Info.plist.in`, where the `version`
+  integer is `0xMMMMmmpp` (65536 is 1.0.0).
+
+## Build and check
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+cmake --build build
+ctest --test-dir build --output-on-failure
+clap-validator validate build/tbcomp.clap
+```
+
+- `-DTBCOMP_SANITIZE=ON` builds the core test with sanitizers. Use a separate
+  build directory for it.
+- `auval -v aufx Tbcp BDXt` checks the AUv2 version. The component must be in
+  `~/Library/Audio/Plug-Ins/Components/`. Inside `tmux`, `auval` does not find
+  the plugin, so ask the user to run it in a normal terminal window.
+- Each build signs the bundles ad hoc. `LINK_DEPENDS` in `CMakeLists.txt` makes
+  the build link and sign again when an `Info.plist.in` file changes.

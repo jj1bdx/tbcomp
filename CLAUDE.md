@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Detailed guidance lives in project skills under `.claude/skills/`, loaded on demand:
 
+- `architecture` — source layers, signal flow, threading rules, names in C++
+  code, and where to make a change
 - `format` — clang-format / cmake-format usage and style files
 - `commit-messages` — commit message convention
 
@@ -14,28 +16,6 @@ Detailed guidance lives in project skills under `.claude/skills/`, loaded on dem
 `std::isfinite()` checks without a warning. The compressor's gain loop needs
 these checks to recover from NaN and infinity. Use the CMake Release default,
 `-O3 -DNDEBUG`, which already includes vectorization in Clang.
-
-## Names in C++ code
-
-| Kind | Form | Example |
-|---|---|---|
-| Private data member of a `class` | `m_` + lowercase words | `m_loop_gain` |
-| Public data member of a `struct` | lowercase words | `threshold_db` |
-| Local variable, function parameter | lowercase words | `read_index` |
-| Constant, enumerator | `k` + capitalized words | `kMinRatio` |
-| Type | capitalized words | `SlidingMax` |
-| Function in the core, the CLAP wrapper, and the tests | lowercase words | `update_gain()` |
-| Method in the AUv2 wrapper | capitalized words, like the AudioUnitSDK | `UpdateCore()` |
-
-- Do not end a name with `_`.
-- Put the unit at the end when there is one: `_db`, `_ms`, `_samples`.
-- End a buffer position with `_index`, and a counter with `_count`.
-- Use the word `smoothed` for a value that follows a parameter gradually.
-- Use the word of the user's control for everything that belongs to it: the
-  counter of the Hold parameter is `m_hold_count`.
-- Use a one-letter name only for a symbol of the paper, in a short formula, or
-  for a parameter or local variable of a short function, such as `p` for the
-  plugin pointer and `v` for a value. `i` and `ch` are the loop indices.
 
 Use only American English spelling for documentation.
 
