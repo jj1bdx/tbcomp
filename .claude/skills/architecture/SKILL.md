@@ -117,12 +117,15 @@ is applied outside the loop.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 cmake --build build
 ctest --test-dir build --output-on-failure
 clap-validator validate build/tbcomp.clap
 ```
 
+- `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` writes `build/compile_commands.json`, from
+  which clangd reads the compiler flags (see `.clangd`).
 - `-DTBCOMP_SANITIZE=ON` builds the core test with sanitizers. Use a separate
   build directory for it.
 - `auval -v aufx Tbcp BDXt` checks the AUv2 version. The component must be in

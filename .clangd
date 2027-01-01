@@ -1,0 +1,7 @@
+# Settings for clangd, the language server that editors use for C++.
+# It reads the compiler flags from build/compile_commands.json, which CMake
+# writes when it is run with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON.
+CompileFlags:
+  CompilationDatabase: build
+  # Show these warnings in every file, including the core and its test.
+  Add: [-Wall, -Wextra, -Wpedantic]
