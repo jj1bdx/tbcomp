@@ -2,6 +2,10 @@
 
 Date: 2027-01-01
 
+**This memo was replaced by the
+[revised design memo](revised-design-memo-20270101.md).** It is kept as a record
+of the first version and is no longer updated.
+
 This memo describes the design of tbcomp and the work done for its first
 version, up to commit `3bc9833`. The selectable lookahead was added afterwards,
 in commit `aaf69f8`, and the display of the version number in `530ae5c`.
