@@ -102,6 +102,12 @@ struct Plugin {
   }
   uint32_t reported_latency = 0;
 
+  // For a change of the lookahead while the plugin is active. Only activate()
+  // and deactivate() change the first two, when no audio is running.
+  bool active = false;
+  double lookahead_ms = 0.0; // in use by the core
+  std::atomic<bool> restart_requested = false;
+
   double value(int index) const {
     return values[index].load(std::memory_order_relaxed);
   }
@@ -111,6 +117,19 @@ struct Plugin {
         dsp::make_params([this](int id) { return value(id); });
     p.bypass = value(kBypassIndex) != 0.0;
     core.set_params(p);
+  }
+
+  double selected_lookahead_ms() const {
+    return dsp::lookahead_ms(value(dsp::kLookahead));
+  }
+
+  // CLAP requires a constant latency while the plugin is active, so a new
+  // lookahead is applied in activate(). Any thread.
+  void request_restart_if_needed() {
+    if (active && selected_lookahead_ms() != lookahead_ms &&
+        !restart_requested.exchange(true)) {
+      host->request_restart(host);
+    }
   }
 };
 
@@ -130,6 +149,8 @@ const char *unit_text(dsp::Unit u) {
     return "ms";
   case dsp::Unit::kPercent:
     return "%";
+  case dsp::Unit::kChoice: // the text contains the length, not the index
+    return "ms";
   }
   return "";
 }
@@ -155,6 +176,10 @@ bool params_get_info(const clap_plugin_t *, uint32_t index,
     name = spec.name;
     info->min_value = spec.min;
     info->max_value = spec.max;
+    if (spec.unit == dsp::Unit::kChoice) {
+      // Not automatable, because each change restarts the plugin.
+      info->flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+    }
   }
   std::snprintf(info->name, sizeof(info->name), "%s", name);
   return true;
@@ -177,6 +202,9 @@ bool params_value_to_text(const clap_plugin_t *, clap_id id, double value,
   }
   if (index == kBypassIndex) {
     std::snprintf(out, size, "%s", value >= 1.0 ? "On" : "Off");
+  } else if (index == dsp::kLookahead) {
+    std::snprintf(out, size, "%.0f %s", dsp::lookahead_ms(value),
+                  unit_text(dsp::kParamSpecs[index].unit));
   } else {
     std::snprintf(out, size, "%.2f %s", value,
                   unit_text(dsp::kParamSpecs[index].unit));
@@ -202,6 +230,14 @@ bool params_text_to_value(const clap_plugin_t *, clap_id id, const char *text,
   if (end == text || !std::isfinite(v)) {
     return false;
   }
+  if (index == dsp::kLookahead) {
+    const auto *found = std::ranges::find(dsp::kLookaheadChoicesMs, v);
+    if (found == std::end(dsp::kLookaheadChoicesMs)) {
+      return false;
+    }
+    *value = static_cast<double>(found - std::begin(dsp::kLookaheadChoicesMs));
+    return true;
+  }
   *value = valid_value(index, v);
   return true;
 }
@@ -216,6 +252,9 @@ void handle_event(Plugin *self, const clap_event_header_t *h) {
   if (index >= 0) {
     self->values[index].store(valid_value(index, ev->value),
                               std::memory_order_relaxed);
+  }
+  if (index == dsp::kLookahead) {
+    self->request_restart_if_needed();
   }
 }
 
@@ -326,6 +365,7 @@ bool state_load(const clap_plugin_t *p, const clap_istream_t *stream) {
   for (int i = 0; i < kValueCount; ++i) {
     self->values[i].store(loaded[i], std::memory_order_relaxed);
   }
+  self->request_restart_if_needed();
 
   // The host must read the values again to show them.
   const auto *ext = static_cast<const clap_host_params_t *>(
@@ -357,14 +397,18 @@ const clap_plugin_tail_t kTail = {.get = tail_get};
 // Main thread, never the audio thread: prepare() allocates the delay line.
 bool plugin_activate(const clap_plugin_t *p, double sample_rate,
                      uint32_t /*min_frames*/, uint32_t /*max_frames*/) {
-  self_of(p)->update_core();
-  self_of(p)->core.prepare(sample_rate);
+  Plugin *self = self_of(p);
+  self->restart_requested.store(false);
+  self->lookahead_ms = self->selected_lookahead_ms();
+  self->update_core();
+  self->core.prepare(sample_rate, self->lookahead_ms);
+  self->active = true;
 
-  // The sample count depends on the sample rate, so tell the host if it
-  // changed.
-  if (latency_get(p) != self_of(p)->reported_latency) {
-    self_of(p)->reported_latency = latency_get(p);
-    const clap_host_t *host = self_of(p)->host;
+  // The sample count depends on the lookahead and the sample rate, so tell the
+  // host if it changed.
+  if (latency_get(p) != self->reported_latency) {
+    self->reported_latency = latency_get(p);
+    const clap_host_t *host = self->host;
     const auto *ext = static_cast<const clap_host_latency_t *>(
         host->get_extension(host, CLAP_EXT_LATENCY));
     if (ext != nullptr && ext->changed != nullptr) {
@@ -373,7 +417,7 @@ bool plugin_activate(const clap_plugin_t *p, double sample_rate,
   }
   return true;
 }
-void plugin_deactivate(const clap_plugin_t *) {}
+void plugin_deactivate(const clap_plugin_t *p) { self_of(p)->active = false; }
 bool plugin_start_processing(const clap_plugin_t *) { return true; }
 void plugin_stop_processing(const clap_plugin_t *) {}
 void plugin_reset(const clap_plugin_t *p) { self_of(p)->core.reset(); }

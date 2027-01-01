@@ -32,8 +32,13 @@ struct CompressorParams {
 // Largest of the last `window` values, in constant average time per value.
 class SlidingMax {
 public:
-  void resize(int window) { // allocates
-    m_entries.assign(static_cast<size_t>(window), Entry{});
+  void resize(int largest_window) { // allocates
+    m_entries.assign(static_cast<size_t>(largest_window), Entry{});
+    set_window(largest_window);
+  }
+  // Real-time safe. Forgets all values.
+  void set_window(int window) {
+    m_window = std::min(window, static_cast<int>(m_entries.size()));
     clear();
   }
   void clear() {
@@ -43,7 +48,7 @@ public:
 
   double push(double v) {
     const int size = static_cast<int>(m_entries.size());
-    if (m_count > 0 && m_entries[m_head].time + size <= m_now) { // too old
+    if (m_count > 0 && m_entries[m_head].time + m_window <= m_now) { // too old
       m_head = (m_head + 1) % size;
       --m_count;
     }
@@ -62,6 +67,7 @@ private:
     int64_t time = 0;
   };
   std::vector<Entry> m_entries;
+  int m_window = 0; // at most the size of m_entries
   int m_head = 0, m_count = 0;
   int64_t m_now = 0;
 };
@@ -70,7 +76,13 @@ class Compressor {
 public:
   static constexpr int kChannels = 2;
 
-  static constexpr double kLookaheadMs = 5.0; // 240 samples at 48 kHz
+  static constexpr double kLookaheadMs = 5.0; // default; 240 samples at 48 kHz
+  static constexpr double kMaxLookaheadMs = 10.0;
+
+  // The peak hold is at least this long, also with a shorter lookahead. A
+  // shorter hold lets the gain move within each period of a low-frequency wave,
+  // which causes distortion.
+  static constexpr double kMinPeakHoldMs = 5.0;
 
   // Lowest gain ratio from one sample to the next (-6 dB). The loop uses a
   // first-order approximation of exp(), which becomes zero or negative for
@@ -84,18 +96,36 @@ public:
 
   // Allocates memory: never call on the audio thread. Call before processing,
   // and when the sample rate changes. peak_window is the length of the peak
-  // hold in samples; 0 means the lookahead window.
+  // hold in samples; 0 means the lookahead or kMinPeakHoldMs, whichever is
+  // longer.
   void prepare(double sample_rate, double lookahead_ms = kLookaheadMs,
                int peak_window = 0) {
     m_sample_rate = sample_rate;
-    m_lookahead_samples = lookahead_samples(sample_rate, lookahead_ms);
+    const int lookahead = lookahead_samples(sample_rate, lookahead_ms);
+    // Room for every lookahead, so that set_lookahead() need not allocate.
+    const int size =
+        std::max(lookahead, lookahead_samples(sample_rate, kMaxLookaheadMs)) +
+        1;
     for (int ch = 0; ch < kChannels; ++ch) {
-      m_delay[ch].resize(static_cast<size_t>(m_lookahead_samples) + 1);
-      m_peak_hold[ch].resize(peak_window > 0 ? peak_window
-                                             : m_lookahead_samples + 1);
+      m_delay[ch].resize(static_cast<size_t>(size));
+      m_peak_hold[ch].resize(std::max(size, peak_window));
     }
     update_coefficients();
-    reset();
+    set_windows(lookahead, peak_window);
+  }
+
+  // Real-time safe. Changes the delay and clears the audio and the gain, so the
+  // output is silent for the length of the new lookahead. Call after prepare(),
+  // on the thread that calls process(). The value is limited to
+  // kMaxLookaheadMs, or to the length given to prepare() if that is longer.
+  void set_lookahead(double ms) {
+    if (!std::isfinite(ms)) {
+      ms = kLookaheadMs;
+    }
+    const double largest = static_cast<double>(m_delay[0].size() - 1);
+    set_windows(static_cast<int>(std::lround(
+                    std::clamp(ms * 0.001 * m_sample_rate, 0.0, largest))),
+                0);
   }
 
   // How far the output is behind the input. Wrappers report this to the host.
@@ -169,6 +199,19 @@ public:
   double reduction_db(int ch) const { return m_reduction_db[ch]; }
 
 private:
+  void set_windows(int lookahead, int peak_window) {
+    m_lookahead_samples = lookahead;
+    if (peak_window <= 0) {
+      peak_window = std::max(lookahead,
+                             lookahead_samples(m_sample_rate, kMinPeakHoldMs)) +
+                    1;
+    }
+    for (SlidingMax &peak_hold : m_peak_hold) {
+      peak_hold.set_window(peak_window);
+    }
+    reset();
+  }
+
   // One step of the AGC loop. m_loop_gain stays above 0 and at most 1, so that
   // levels below the threshold are not changed.
   void update_gain(int ch, double peak) {

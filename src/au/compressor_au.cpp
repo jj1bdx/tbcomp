@@ -3,6 +3,11 @@
 //
 // AUv2 wrapper: connects dsp::Compressor to an AU host. No DSP in this file.
 #include <AudioUnitSDK/AUEffectBase.h>
+#include <dispatch/dispatch.h>
+
+#include <cstdio>
+#include <memory>
+#include <mutex>
 
 #include "../core/parameters.h"
 
@@ -16,24 +21,52 @@ public:
     for (UInt32 i = 0; i < dsp::kParamCount; ++i) {
       Globals()->SetParameter(i, static_cast<Float32>(dsp::kParamSpecs[i].def));
     }
+
+    // Runs on the main thread after ProcessBufferLists() has changed the
+    // lookahead. PropertyChanged() calls code of the host, which must not run
+    // on the audio thread. The block keeps its own reference to the link.
+    m_latency_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0,
+                                              0, dispatch_get_main_queue());
+    const std::shared_ptr<MainThreadLink> link = m_link;
+    dispatch_source_set_event_handler(m_latency_source, ^{
+      const std::lock_guard lock(link->mutex);
+      if (link->au != nullptr) {
+        link->au->LatencyChanged();
+      }
+    });
+    dispatch_resume(m_latency_source);
   }
+
+  ~CompressorAU() override {
+    {
+      const std::lock_guard lock(m_link->mutex);
+      m_link->au = nullptr;
+    }
+    dispatch_source_cancel(m_latency_source);
+    dispatch_release(m_latency_source);
+  }
+  CompressorAU(const CompressorAU &) = delete;
+  CompressorAU &operator=(const CompressorAU &) = delete;
 
   OSStatus Initialize() override {
     AUSDK_Require_noerr(Base::Initialize());
     UpdateCore();
-    m_core.prepare(GetSampleRate()); // allocates the delay line
-    PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+    m_lookahead_ms = SelectedLookahead();
+    m_core.prepare(GetSampleRate(), m_lookahead_ms); // allocates the delay line
+    LatencyChanged();
     return noErr;
   }
 
-  // In seconds, not samples. The host may ask before Initialize().
+  // In seconds, not samples. The host may ask before Initialize(). After a
+  // change of the lookahead this is the new value, which the audio has from the
+  // next block.
   Float64 GetLatency() noexcept AUSDK_RTSAFE override {
     const Float64 rate = GetSampleRate();
-    return dsp::Compressor::lookahead_samples(rate) / rate;
+    return dsp::Compressor::lookahead_samples(rate, SelectedLookahead()) / rate;
   }
 
-  // The base class would bypass without the delay and shift the audio by 5 ms,
-  // so the core handles bypass instead.
+  // The base class would bypass without the delay and shift the audio, so the
+  // core handles bypass instead.
   bool ShouldBypassEffect() noexcept AUSDK_RTSAFE override { return false; }
 
   OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
@@ -71,7 +104,54 @@ public:
     info.minValue = static_cast<Float32>(spec.min);
     info.maxValue = static_cast<Float32>(spec.max);
     info.defaultValue = static_cast<Float32>(spec.def);
+    if (spec.unit == dsp::Unit::kChoice) {
+      // A change interrupts the sound, and AUv2 cannot forbid automation.
+      info.flags |= kAudioUnitParameterFlag_ValuesHaveStrings |
+                    kAudioUnitParameterFlag_NonRealTime;
+    }
     return noErr;
+  }
+
+  // The host calls this without outStrings to ask if there are any, and
+  // otherwise releases the array.
+  OSStatus GetParameterValueStrings(AudioUnitScope scope,
+                                    AudioUnitParameterID id,
+                                    CFArrayRef *outStrings) override {
+    if (scope != kAudioUnitScope_Global || id != dsp::kLookahead) {
+      return kAudioUnitErr_InvalidProperty;
+    }
+    if (outStrings == nullptr) {
+      return noErr;
+    }
+    CFMutableArrayRef strings =
+        CFArrayCreateMutable(kCFAllocatorDefault, dsp::kLookaheadChoiceCount,
+                             &kCFTypeArrayCallBacks);
+    for (const double ms : dsp::kLookaheadChoicesMs) {
+      char text[16];
+      std::snprintf(text, sizeof(text), "%.0f ms", ms);
+      CFStringRef string = CFStringCreateWithCString(kCFAllocatorDefault, text,
+                                                     kCFStringEncodingUTF8);
+      CFArrayAppendValue(strings, string);
+      CFRelease(string);
+    }
+    *outStrings = strings;
+    return noErr;
+  }
+
+  // The base class sets only the parameters that the state contains. A state
+  // from before the Lookahead parameter must give the default.
+  OSStatus RestoreState(CFPropertyListRef state) override {
+    const Float32 before = GetParameter(dsp::kLookahead);
+    Globals()->SetParameter(
+        dsp::kLookahead,
+        static_cast<Float32>(dsp::kParamSpecs[dsp::kLookahead].def));
+    const OSStatus result = Base::RestoreState(state);
+    if (result != noErr) {
+      Globals()->SetParameter(dsp::kLookahead, before);
+    } else if (GetParameter(dsp::kLookahead) != before) {
+      LatencyChanged();
+    }
+    return result;
   }
 
   // Audio thread. The base class splits the block at scheduled changes.
@@ -82,6 +162,13 @@ public:
       return kAudioUnitErr_FormatNotSupported;
     }
     UpdateCore();
+    // AUv2 has no call to request a restart, so a new lookahead applies here.
+    if (const double selected = SelectedLookahead();
+        selected != m_lookahead_ms) {
+      m_lookahead_ms = selected;
+      m_core.set_lookahead(selected);
+      dispatch_source_merge_data(m_latency_source, 1);
+    }
     const float *ip[] = {static_cast<const float *>(in.mBuffers[0].mData),
                          static_cast<const float *>(in.mBuffers[1].mData)};
     float *op[] = {static_cast<float *>(out.mBuffers[0].mData),
@@ -94,6 +181,21 @@ public:
   }
 
 private:
+  // Lets the main thread find out that the plugin no longer exists. The mutex
+  // is recursive because the host may delete the plugin in PropertyChanged().
+  struct MainThreadLink {
+    std::recursive_mutex mutex;
+    CompressorAU *au;
+  };
+
+  void LatencyChanged() {
+    PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+  }
+
+  double SelectedLookahead() {
+    return dsp::lookahead_ms(GetParameter(dsp::kLookahead));
+  }
+
   void UpdateCore() {
     dsp::CompressorParams p = dsp::make_params([this](int id) -> double {
       return GetParameter(static_cast<AudioUnitParameterID>(id));
@@ -112,11 +214,16 @@ private:
       return kAudioUnitParameterUnit_Milliseconds;
     case dsp::Unit::kPercent:
       return kAudioUnitParameterUnit_Percent;
+    case dsp::Unit::kChoice:
+      return kAudioUnitParameterUnit_Indexed;
     }
     return kAudioUnitParameterUnit_Generic;
   }
 
   dsp::Compressor m_core;
+  double m_lookahead_ms = dsp::Compressor::kLookaheadMs; // in use by m_core
+  std::shared_ptr<MainThreadLink> m_link{new MainThreadLink{{}, this}};
+  dispatch_source_t m_latency_source = nullptr;
 };
 
 AUSDK_COMPONENT_ENTRY(ausdk::AUBaseFactory, CompressorAU)

@@ -37,7 +37,7 @@ struct Stereo {
 struct Setup {
   double sample_rate = 48000.0;
   double lookahead_ms = 5.0;
-  int peak_window = 0; // 0: the lookahead window; 1: the loop of the paper
+  int peak_window = 0; // 0: the default length; 1: the loop of the paper
   int block = 512;
   bool in_place = false;
 };
@@ -320,20 +320,125 @@ static void test_first_sample() {
   }
 }
 
-static void test_latency() {
-  for (const auto &[rate, want] :
-       {std::pair{44100.0, 221}, {48000.0, 240}, {96000.0, 480}}) {
-    dsp::Compressor c;
-    c.prepare(rate);
-    std::vector<float> x(2000, 0.0f);
-    x[1000] = 0.01f;
-    const std::vector<float> out = run_mono({}, x, {.sample_rate = rate});
-    check("latency at " + std::to_string(static_cast<int>(rate)) + " Hz is " +
-              std::to_string(want) + " samples",
-          c.latency_samples() == want &&
-              dsp::Compressor::lookahead_samples(rate) == want &&
-              out[1000 + want] == 0.01f);
+// How much of the jump is reduced depends on the lookahead, not on the peak
+// hold, which is at least 5 ms long.
+static void test_selected_lookahead() {
+  std::vector<float> step = constant(20000, -40.0);
+  std::fill(step.begin() + 10000, step.end(), 1.0f);
+  for (const auto &[ms, want] : {std::pair{0.0, 0.00},
+                                 {1.0, 7.74},
+                                 {2.0, 9.65},
+                                 {5.0, 12.04},
+                                 {10.0, 13.54}}) {
+    const std::string name =
+        "lookahead " + std::to_string(static_cast<int>(ms)) + " ms: ";
+    const Setup s{.lookahead_ms = ms};
+    const int delay = dsp::Compressor::lookahead_samples(48000.0, ms);
+    near(name + "reduction of a step",
+         -db(run_mono({}, step, s)[10000 + delay]), want, 0.05);
+    near(name + "distortion at 50 Hz in %",
+         thd(run_mono({}, sine(96000, 50), s), 50), 0.0, 0.05);
+    near(name + "distortion at 100 Hz in %",
+         thd(run_mono({}, sine(96000, 100), s), 100), 0.0, 0.001);
+    const Stereo x = noise(20000);
+    const Stereo out = run({.threshold_db = -60.0, .bypass = true}, x, s);
+    check(name + "bypass only delays",
+          is_delayed(out.l, x.l, delay) && is_delayed(out.r, x.r, delay));
   }
+}
+
+static void test_latency() {
+  struct Row {
+    double rate;
+    int samples[dsp::kLookaheadChoiceCount];
+  };
+  for (const Row &row : {Row{44100.0, {0, 44, 88, 221, 441}},
+                         Row{48000.0, {0, 48, 96, 240, 480}},
+                         Row{96000.0, {0, 96, 192, 480, 960}},
+                         Row{192000.0, {0, 192, 384, 960, 1920}}}) {
+    for (int choice = 0; choice < dsp::kLookaheadChoiceCount; ++choice) {
+      const double ms = dsp::kLookaheadChoicesMs[choice];
+      const int want = row.samples[choice];
+      dsp::Compressor c;
+      c.prepare(row.rate, ms);
+      std::vector<float> x(4000, 0.0f);
+      x[1000] = 0.01f;
+      const std::vector<float> out =
+          run_mono({}, x, {.sample_rate = row.rate, .lookahead_ms = ms});
+      check("latency at " + std::to_string(static_cast<int>(row.rate)) +
+                " Hz, " + std::to_string(static_cast<int>(ms)) + " ms is " +
+                std::to_string(want) + " samples",
+            c.latency_samples() == want &&
+                dsp::Compressor::lookahead_samples(row.rate, ms) == want &&
+                out[1000 + want] == 0.01f);
+    }
+  }
+  dsp::Compressor c;
+  c.prepare(48000.0);
+  check("latency without a selected lookahead is 5 ms",
+        c.latency_samples() == 240);
+}
+
+// set_lookahead() must leave nothing of the sound or the gain from before.
+static void test_lookahead_change() {
+  const Stereo in = noise(48000);
+  const dsp::CompressorParams p{.threshold_db = -40.0};
+  for (double ms : dsp::kLookaheadChoicesMs) {
+    const Stereo want = run(p, in, {.lookahead_ms = ms});
+    for (double before : {0.0, 10.0}) {
+      Stereo out = in;
+      dsp::Compressor c;
+      c.set_params(p);
+      c.prepare(48000.0, before);
+      process(c, in, out, 0, 24000, 512);
+      c.set_lookahead(ms);
+      process(c, in, out, 0, 48000, 512);
+      check("lookahead changed from " +
+                std::to_string(static_cast<int>(before)) + " to " +
+                std::to_string(static_cast<int>(ms)) +
+                " ms: same output as a new start",
+            out.l == want.l && out.r == want.r);
+    }
+  }
+
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const auto &[ms, want] : {std::pair{1000.0, 480},
+                                 {1e300, 480},
+                                 {kInfinity, 240},
+                                 {nan, 240},
+                                 {-1.0, 0}}) {
+    Stereo out = in;
+    dsp::Compressor c;
+    c.prepare(48000.0);
+    c.set_lookahead(ms);
+    process(c, in, out, 0, 4800, 512);
+    check("lookahead set to " + std::to_string(ms).substr(0, 7) +
+              ": limited to " + std::to_string(want) + " samples",
+          c.latency_samples() == want && all_finite(out.l));
+  }
+}
+
+static void test_lookahead_parameter() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  check("lookahead parameter: the default is 5 ms",
+        dsp::lookahead_ms(dsp::kParamSpecs[dsp::kLookahead].def) == 5.0);
+  bool ok = true;
+  for (const auto &[value, want] : {std::pair{0.0, 0.0},
+                                    {1.0, 1.0},
+                                    {2.0, 2.0},
+                                    {3.0, 5.0},
+                                    {4.0, 10.0},
+                                    {0.9, 0.0},
+                                    {3.9, 5.0},
+                                    {-1.0, 0.0},
+                                    {99.0, 10.0},
+                                    {nan, 5.0},
+                                    {kInfinity, 5.0}}) {
+    ok = ok && dsp::lookahead_ms(value) == want;
+  }
+  check("lookahead parameter: every value gives one of the choices", ok);
+  check("lookahead parameter: fractions are discarded",
+        dsp::clamp_param(dsp::kLookahead, 2.7) == 2.0);
 }
 
 // ---- Hold -------------------------------------------------------------------
@@ -468,7 +573,10 @@ int main() {
   test_undershoot();
   test_large_steps();
   test_first_sample();
+  test_selected_lookahead();
   test_latency();
+  test_lookahead_change();
+  test_lookahead_parameter();
   test_hold();
   test_non_finite_input();
   test_non_finite_parameters();
