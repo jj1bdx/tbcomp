@@ -46,7 +46,7 @@ group "About", if the host shows such parameters.
 
 Attack and Release are time constants of the AGC loop, so they do not act
 exactly like the controls of other compressors with the same values. The
-[design memo](doc/first-design-memo-20270101.md) explains the difference.
+[design memo](doc/revised-design-memo-20270101.md) explains the difference.
 
 ### Lookahead
 
@@ -123,7 +123,7 @@ auval -v aufx Tbcp BDXt
 | `src/clap/` | CLAP wrapper |
 | `src/au/` | AUv2 wrapper |
 | `tests/` | Tests of the algorithm, both wrappers, and the AUv2 view |
-| `doc/` | [Design memo](doc/first-design-memo-20270101.md) with the algorithm, the reasons for the design, and the test results |
+| `doc/` | [Design memo](doc/revised-design-memo-20270101.md) with the algorithm, the reasons for the design, and the test results |
 
 ## License
 

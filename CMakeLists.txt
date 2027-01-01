@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.21)
 set(CMAKE_OSX_DEPLOYMENT_TARGET
     "11.0"
     CACHE STRING "Minimum macOS version")
-# The plugin version is set only here. Write all three numbers, and keep
-# the second and the third at 255 or less (see AU_VERSION_INTEGER).
+# Both plugins get their version from here. Also change the number in
+# README.md. Write all three numbers, and keep the second and the third
+# at 255 or less (see AU_VERSION_INTEGER).
 project(
   tbcomp
   VERSION 0.3.1

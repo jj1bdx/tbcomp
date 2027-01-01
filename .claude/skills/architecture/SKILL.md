@@ -8,7 +8,7 @@ description: Architecture of the tbcomp compressor plugin - source layers, signa
 tbcomp is a stereo compressor for macOS, built as a CLAP plugin and an AUv2
 plugin. The gain control is the Tisserand-Berviller AGC loop with a threshold, a
 ratio, and a limit on the gain change. The reasons for the design and the test
-results are in `doc/first-design-memo-20270101.md`.
+results are in `doc/revised-design-memo-20270101.md`.
 
 ## Layers
 
@@ -132,6 +132,10 @@ is applied outside the loop.
   and use it in `Compressor`. Both wrappers then show it and save it. Add a test
   and update the parameter table in the design memo. Also change the numbers of
   parameters and sliders that `test_clap.cpp` and `test_view.mm` expect.
+  In AUv2, also extend `RestoreState()`, which handles only Lookahead: if an old
+  state does not contain the new parameter, the base class keeps the current value
+  instead of the default. Test this with `tests/state-0.1.0.plist`. CLAP sets the
+  default without a change.
 - **Add a lookahead choice:** append to `kLookaheadChoicesMs`, because projects
   store the index. If it is longer than 10 ms, also change `kMaxLookaheadMs`.
 - **Add a parameter with a list of choices:** use `Unit::kChoice`. The text
@@ -145,10 +149,12 @@ is applied outside the loop.
 - **Change the algorithm:** change only `compressor.h`, with a test in
   `tests/test_core.cpp`.
 - **Change the version number:** change `VERSION` in the `project()` command of
-  `CMakeLists.txt`, and the number in the Status section of `README.md`. No other
-  file contains it. CMake passes it to both wrappers as `TBCOMP_VERSION`, to both
-  `Info.plist.in` files, and to the tests. It also calculates the AUv2 `version`
-  integer, which is `0xMMMMmmDD` (65536 is 1.0.0). It does not change the README.
+  `CMakeLists.txt`, and the number in the Status section of `README.md`. The
+  design memo also names a version, but only as the one that it describes, so
+  change that only when you update the memo. CMake passes the version to both
+  wrappers as `TBCOMP_VERSION`, to both `Info.plist.in` files, and to the tests.
+  It also calculates the AUv2 `version` integer, which is `0xMMMMmmDD` (65536 is
+  1.0.0). It does not change the README.
 
 ## Build and check
 
