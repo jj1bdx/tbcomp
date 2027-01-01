@@ -10,7 +10,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET
 # the second and the third at 255 or less (see AU_VERSION_INTEGER).
 project(
   tbcomp
-  VERSION 0.2.0
+  VERSION 0.3.0
   LANGUAGES C CXX)
 include(FetchContent)
 enable_testing()
