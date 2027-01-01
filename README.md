@@ -17,10 +17,12 @@ controls.
 
 ## Status
 
-This is the first version. The AUv2 version passes `auval` and was tested in
-Ableton Live 12. The CLAP version passes `clap-validator`, but it has not been
-tested in a real host. Listening tests were done on music only, not on speech or
-drums.
+The current version number is 0.3.1. It is set in `CMakeLists.txt`, and both
+plugins show it.
+
+The AUv2 version passes `auval` and was tested in Ableton Live 12. The CLAP
+version passes `clap-validator`, but it has not been tested in a real host.
+Listening tests were done on music only, not on speech or drums.
 
 ## Parameters
 
@@ -78,6 +80,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+`ctest` tests the algorithm and both plugins. It also runs `clap-validator` if that
+is installed. One test opens the AUv2 view, without showing a window, so it needs
+a login session with a screen.
+
 The results are `build/tbcomp.clap` and `build/tbcomp.component`. They are
 signed ad hoc, for use on the computer that built them.
 
@@ -116,7 +122,7 @@ auval -v aufx Tbcp BDXt
 | `src/core/` | The algorithm and the parameter table |
 | `src/clap/` | CLAP wrapper |
 | `src/au/` | AUv2 wrapper |
-| `tests/` | Test of the algorithm, which needs no host |
+| `tests/` | Tests of the algorithm, both wrappers, and the AUv2 view |
 | `doc/` | [Design memo](doc/first-design-memo-20270101.md) with the algorithm, the reasons for the design, and the test results |
 
 ## License
@@ -139,3 +145,13 @@ license texts if you distribute the built plugins.
 2. [airspy-fmradion](https://github.com/jj1bdx/airspy-fmradion), a software
    decoder for FM and AM broadcast radio. Its AGCs use the same algorithm, and
    tbcomp uses several of their features.
+
+## AI Usage
+
+The entire codebase is thoroughly edited and tested with Claude Code, under the author's direction.
+
+## Author
+
+Kenji Rikitake
+
+[End of README.md]

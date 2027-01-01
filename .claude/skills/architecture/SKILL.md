@@ -144,10 +144,11 @@ is applied outside the loop.
 - **Add a unit:** extend `Unit`, `unit_text()` (CLAP), and `UnitOf()` (AUv2).
 - **Change the algorithm:** change only `compressor.h`, with a test in
   `tests/test_core.cpp`.
-- **Change the version number:** change only `VERSION` in the `project()` command
-  of `CMakeLists.txt`. CMake passes it to both wrappers as `TBCOMP_VERSION` and
-  to both `Info.plist.in` files. It also calculates the AUv2 `version` integer, which is
-  `0xMMMMmmDD` (65536 is 1.0.0).
+- **Change the version number:** change `VERSION` in the `project()` command of
+  `CMakeLists.txt`, and the number in the Status section of `README.md`. No other
+  file contains it. CMake passes it to both wrappers as `TBCOMP_VERSION`, to both
+  `Info.plist.in` files, and to the tests. It also calculates the AUv2 `version`
+  integer, which is `0xMMMMmmDD` (65536 is 1.0.0). It does not change the README.
 
 ## Build and check
 
