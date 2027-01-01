@@ -12,23 +12,7 @@
 #include <vector>
 
 #include "../src/core/parameters.h"
-
-static int failures = 0;
-
-static void check(const std::string &what, bool ok) {
-  std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what.c_str());
-  if (!ok) {
-    ++failures;
-  }
-}
-static void near(const std::string &what, double got, double want, double tol) {
-  const bool ok = std::fabs(got - want) <= tol;
-  std::printf("%s: %s (got %.4f, want %.4f)\n", ok ? "ok  " : "FAIL",
-              what.c_str(), got, want);
-  if (!ok) {
-    ++failures;
-  }
-}
+#include "check.h"
 
 struct Stereo {
   std::vector<float> l, r;
@@ -562,6 +546,81 @@ static void test_block_sizes() {
   }
 }
 
+static void test_empty_block() {
+  const Stereo in = noise(4800);
+  const dsp::CompressorParams p{.threshold_db = -40.0, .hold_ms = 20.0};
+  Stereo out = in;
+  dsp::Compressor c;
+  c.set_params(p);
+  c.prepare(48000.0);
+  for (int i = 0; i < 4800; i += 100) {
+    const float *ip[] = {&in.l[i], &in.r[i]};
+    float *op[] = {&out.l[i], &out.r[i]};
+    c.process(ip, op, 0);
+    c.process(ip, op, 100);
+  }
+  const Stereo want = run(p, in);
+  check("empty blocks between others: same output",
+        out.l == want.l && out.r == want.r);
+}
+
+// reset() must leave nothing of the sound or the gain from before.
+static void test_reset() {
+  const Stereo in = noise(48000);
+  const dsp::CompressorParams p{.threshold_db = -40.0, .hold_ms = 100.0};
+  Stereo out = in;
+  dsp::Compressor c;
+  c.set_params(p);
+  c.prepare(48000.0);
+  process(c, in, out, 0, 24000, 512);
+  c.reset();
+  process(c, in, out, 0, 48000, 512);
+  const Stereo want = run(p, in);
+  check("reset(): same output as a new start",
+        out.l == want.l && out.r == want.r);
+  check("reset(): the latency stays", c.latency_samples() == 240);
+}
+
+static void test_bypass_change() {
+  // On at 1 s, off at 2 s. Each fade ends within 0.25 s.
+  const auto switched = [](dsp::CompressorParams p, const Stereo &in) {
+    Stereo out = in;
+    dsp::Compressor c;
+    c.set_params(p);
+    c.prepare(48000.0);
+    process(c, in, out, 0, 48000, 512);
+    p.bypass = true;
+    c.set_params(p);
+    process(c, in, out, 48000, 96000, 512);
+    p.bypass = false;
+    c.set_params(p);
+    process(c, in, out, 96000, 144000, 512);
+    return out;
+  };
+  const dsp::CompressorParams p{.threshold_db = -40.0};
+  const Stereo in = noise(144000);
+  const Stereo out = switched(p, in), want = run(p, in);
+  const auto same = [](const std::vector<float> &a, const std::vector<float> &b,
+                       int begin, int end, int delay) {
+    return std::equal(a.begin() + begin, a.begin() + end,
+                      b.begin() + begin - delay);
+  };
+  check("bypass switched on: exact input with the same delay",
+        same(out.l, in.l, 60000, 96000, 240) &&
+            same(out.r, in.r, 60000, 96000, 240));
+  check("bypass switched off: same output as without bypass",
+        same(out.l, want.l, 108000, 144000, 0) &&
+            same(out.r, want.r, 108000, 144000, 0));
+
+  const std::vector<float> steady = constant(144000, 0.0);
+  const std::vector<float> y = switched({}, {steady, steady}).l;
+  double largest = 0.0;
+  for (int i = 24000; i < 144000; ++i) {
+    largest = std::max(largest, std::fabs(db(y[i]) - db(y[i - 1])));
+  }
+  check("bypass switched on and off: no gain jump", largest <= 0.05);
+}
+
 int main() {
   test_static_curve();
   test_exact_delay();
@@ -582,6 +641,8 @@ int main() {
   test_non_finite_parameters();
   test_ratio_change();
   test_block_sizes();
-  std::printf("\n%d failed\n", failures);
-  return failures ? 1 : 0;
+  test_empty_block();
+  test_reset();
+  test_bypass_change();
+  return report();
 }

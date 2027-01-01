@@ -1,0 +1,5 @@
+# Races in Apple's AudioUnitSDK 1.4.0, not in the code of tbcomp.
+#
+# AudioUnitReset() clears the time stamp of the last rendered block on the
+# thread of the caller, while the audio thread may be reading it.
+race:ausdk::AUBase::NeedsToRender

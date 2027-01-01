@@ -16,10 +16,28 @@ include(FetchContent)
 enable_testing()
 
 set(CMAKE_CXX_EXTENSIONS OFF)
-option(
-  TBCOMP_SANITIZE
-  "Build the core test with address and undefined-behavior sanitizers"
-  OFF)
+
+# ---- Sanitizers ----
+# They apply to all targets, because a test and the plugin that it loads
+# must both use the same one. The reports, and the suppression in
+# tests/tsan.supp, need the function names from -g.
+set(TBCOMP_SANITIZE
+    ""
+    CACHE STRING "Sanitizer for all targets: empty, address, or thread")
+set_property(CACHE TBCOMP_SANITIZE PROPERTY STRINGS "" address thread)
+if(TBCOMP_SANITIZE STREQUAL "address")
+  add_compile_options(-g -fsanitize=address,undefined
+                      -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+elseif(TBCOMP_SANITIZE STREQUAL "thread")
+  add_compile_options(-g -fsanitize=thread)
+  add_link_options(-fsanitize=thread)
+elseif(TBCOMP_SANITIZE)
+  message(
+    FATAL_ERROR
+      "TBCOMP_SANITIZE is \"${TBCOMP_SANITIZE}\", but must be address or thread"
+  )
+endif()
 
 # ---- Core: headers only, no dependencies ----
 add_library(core INTERFACE)
@@ -29,11 +47,6 @@ target_compile_features(core INTERFACE cxx_std_23)
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE core)
 target_compile_options(test_core PRIVATE -Wall -Wextra)
-if(TBCOMP_SANITIZE)
-  target_compile_options(test_core PRIVATE -fsanitize=address,undefined
-                                           -fno-sanitize-recover=all)
-  target_link_options(test_core PRIVATE -fsanitize=address,undefined)
-endif()
 add_test(NAME core COMMAND test_core)
 
 # ---- CLAP wrapper ----
@@ -143,4 +156,56 @@ if(APPLE)
       POST_BUILD
       COMMAND codesign -f -s - $<TARGET_BUNDLE_DIR:${t}>)
   endforeach()
+endif()
+
+# ---- Tests of the plugins ----
+# Each test loads the plugin from the build directory and acts as its
+# host.
+add_executable(test_clap tests/test_clap.cpp)
+target_link_libraries(test_clap PRIVATE clap ${CMAKE_DL_LIBS})
+target_compile_features(test_clap PRIVATE cxx_std_23)
+target_compile_options(test_clap PRIVATE -Wall -Wextra)
+add_dependencies(test_clap compressor_clap)
+add_test(NAME clap COMMAND test_clap $<TARGET_FILE:compressor_clap>
+                           ${PROJECT_VERSION})
+
+if(APPLE)
+  foreach(t test_au test_view)
+    add_executable(${t} tests/${t}.mm)
+    target_compile_features(${t} PRIVATE cxx_std_23)
+    target_compile_options(${t} PRIVATE -Wall -Wextra -fobjc-arc)
+    target_link_libraries(${t} PRIVATE "-framework AudioToolbox"
+                                       "-framework Foundation")
+    add_dependencies(${t} compressor_au)
+  endforeach()
+  target_link_libraries(test_view PRIVATE "-framework Cocoa"
+                                          "-framework CoreAudioKit")
+  add_test(NAME au
+           COMMAND test_au $<TARGET_BUNDLE_DIR:compressor_au>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/state-0.1.0.plist)
+  # Needs a login session with a screen, but shows no window.
+  add_test(NAME view
+           COMMAND test_view $<TARGET_BUNDLE_DIR:compressor_au>
+                   ${PROJECT_VERSION})
+  if(TBCOMP_SANITIZE STREQUAL "thread")
+    set_tests_properties(
+      au view
+      PROPERTIES
+        ENVIRONMENT
+        "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan.supp"
+    )
+  endif()
+endif()
+
+# clap-validator is a separate program, so this runs only if it is
+# installed. It cannot load a plugin that was built with a sanitizer.
+find_program(CLAP_VALIDATOR clap-validator)
+if(CLAP_VALIDATOR AND NOT TBCOMP_SANITIZE)
+  if(APPLE)
+    set(CLAP_PATH $<TARGET_BUNDLE_DIR:compressor_clap>)
+  else()
+    set(CLAP_PATH $<TARGET_FILE:compressor_clap>)
+  endif()
+  add_test(NAME clap-validator COMMAND ${CLAP_VALIDATOR} validate
+                                       ${CLAP_PATH})
 endif()
