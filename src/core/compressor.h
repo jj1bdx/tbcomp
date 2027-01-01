@@ -19,7 +19,7 @@ struct CompressorParams {
   // the gain falls faster; far below it, the loop gain rises by 4.34 / release
   // dB per second (release in seconds).
   double attack_ms = 10.0;
-  double release_ms = 100.0;
+  double release_ms = 200.0;
   double link = 1.0; // 0: each channel has its own gain; 1: same gain for both
   double makeup_db = 0.0;
   double hold_ms = 0.0; // time before the gain may rise after a loud part

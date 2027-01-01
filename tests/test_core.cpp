@@ -189,7 +189,8 @@ static void test_stereo_link() {
 static void test_distortion() {
   for (const auto &[hz, limit] :
        {std::pair{50, 0.08}, {100, 0.001}, {1000, 0.001}}) {
-    const double got = thd(run_mono({}, sine(4 * 48000, hz)), hz);
+    const double got =
+        thd(run_mono({.release_ms = 100.0}, sine(4 * 48000, hz)), hz);
     std::printf("      THD at %d Hz: %.5f%%, limit %.3f%%\n", hz, got, limit);
     check("THD at " + std::to_string(hz) + " Hz", got <= limit);
   }
@@ -249,7 +250,8 @@ static void test_attack() {
 static void test_release() {
   std::vector<float> x = constant(48000, 0.0);
   std::fill(x.begin() + 24000, x.end(), level(-120.0));
-  const std::vector<float> out = run_mono({.ratio = kInfinity}, x, kLoopOnly);
+  const std::vector<float> out =
+      run_mono({.ratio = kInfinity, .release_ms = 100.0}, x, kLoopOnly);
   near("release: rise at 100 ms, dB/s",
        (db(out[24000 + 4800]) - db(out[24000])) / 0.1, 43.43, 0.43);
 }
@@ -351,7 +353,7 @@ static void test_hold() {
   near("hold 300 ms: lowest level in a 200 ms gap", low, -75.0, 0.05);
   near("hold 300 ms: highest level in a 200 ms gap", high, -75.0, 0.05);
   check("hold 0 ms: the gain rises in the same gap",
-        gap(run_mono({}, x), 5 * n).second > -70.0);
+        gap(run_mono({.release_ms = 100.0}, x), 5 * n).second > -70.0);
 
   // A quieter steady part after a loud one: the gain rises to its settled
   // value, so no sample is above the target. The hold must still work in the

@@ -29,7 +29,7 @@ inline constexpr ParamSpec kParamSpecs[kParamCount] = {
     {"Threshold", Unit::kDecibels, -60.0, 0.0, -20.0},
     {"Ratio", Unit::kRatio, 1.0, 20.0, 4.0},
     {"Attack", Unit::kMilliseconds, 0.1, 200.0, 10.0},
-    {"Release", Unit::kMilliseconds, 5.0, 2000.0, 100.0},
+    {"Release", Unit::kMilliseconds, 5.0, 2000.0, 200.0},
     {"Stereo Link", Unit::kPercent, 0.0, 100.0, 100.0},
     {"Makeup", Unit::kDecibels, 0.0, 24.0, 0.0},
     {"Hold", Unit::kMilliseconds, 0.0, 1000.0, 0.0},
