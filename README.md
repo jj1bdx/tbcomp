@@ -11,7 +11,9 @@ from the names of the two authors.
 - Bypass that keeps the delay, so the timing does not change
 - Algorithm in plain C++, with no dependencies other than the standard library
 
-The plugin has no window of its own. The host shows its controls.
+The AUv2 version shows Apple's generic view with the version number below the
+controls. The CLAP version has no window of its own, so the host shows its
+controls.
 
 ## Status
 
@@ -35,6 +37,10 @@ drums.
 
 The CLAP version also has a Bypass parameter. The AUv2 version uses the bypass
 function of the host.
+
+Both versions show their version number: the AUv2 version in a line below the
+controls, and the CLAP version as the read-only parameter "Version number" in the
+group "About", if the host shows such parameters.
 
 Attack and Release are time constants of the AGC loop, so they do not act
 exactly like the controls of other compressors with the same values. The

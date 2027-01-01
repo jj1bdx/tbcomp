@@ -15,7 +15,7 @@ results are in `doc/first-design-memo-20270101.md`.
 ```text
 CLAP host                       AUv2 host
     |                               |
-src/clap/compressor_clap.cpp    src/au/compressor_au.cpp
+src/clap/compressor_clap.cpp    src/au/compressor_au.cpp, view_au.mm
     |                               |
     +------ src/core/parameters.h --+   parameter table, make_params()
                     |
@@ -31,7 +31,10 @@ src/clap/compressor_clap.cpp    src/au/compressor_au.cpp
 - **External code:** only the CLAP headers and Apple's AudioUnitSDK, which
   `CMakeLists.txt` downloads at pinned commits.
 
-The plugin has no window of its own. The host shows the controls.
+In CLAP the plugin has no window, and the host shows the controls. In AUv2,
+`src/au/view_au.mm` provides a view: Apple's `AUGenericView`, which shows all
+parameters without further code, and a line with the version number. It is the
+only Objective-C++ file. `view_au.h` contains no Objective-C.
 
 ## Signal flow in `Compressor::process()`
 
@@ -75,6 +78,10 @@ is applied outside the loop.
   reason for the rule against `-ffast-math` in `CLAUDE.md`.
 - **Parameter IDs:** the index in `kParamSpecs` is the ID in both formats. Only
   append. Saved projects contain the IDs.
+- **CLAP parameters outside the table:** Bypass has ID 1000. "Version number" has
+  ID 1001. It is read-only, has no place in the value array, and is not saved.
+- **Objective-C class names:** all plugins in a process share them, so a new class
+  needs a unique name, such as `TokyoJj1bdxTbcompViewFactory`.
 - **Identifiers:** saved projects also refer to the CLAP plugin ID and to the
   AUv2 type, subtype, and manufacturer. Do not change them unless the user asks.
 
@@ -88,6 +95,7 @@ is applied outside the loop.
 | Automation of the lookahead | Not offered | Cannot be forbidden; marked `NonRealTime` |
 | Saved state | Own format: header, then ID and value pairs | AudioUnitSDK |
 | `prepare()` is called in | `plugin_activate()` | `Initialize()` |
+| Version number | Read-only parameter | Line in the view |
 | Tail | Reported, same as the latency | Not reported (`auval` gives a warning) |
 
 ## Names in C++ code
@@ -121,13 +129,18 @@ is applied outside the loop.
 - **Add a lookahead choice:** append to `kLookaheadChoicesMs`, because projects
   store the index. If it is longer than 10 ms, also change `kMaxLookaheadMs`.
 - **Add a parameter with a list of choices:** use `Unit::kChoice`. The text
-  functions of both wrappers know only the list of Lookahead, so extend them.
+  functions of both wrappers know only the list of Lookahead, so extend them. In
+  AUv2 these are `GetParameterValueStrings()`, `StringFromValue()`, and
+  `ValueFromString()`. `auval` fails without `StringFromValue()`.
+- **Put AUv2 parameters into groups, or mark them as expert parameters:** the
+  generic view may then change its size. `view_au.mm` uses a fixed size, so check
+  that the version line stays visible.
 - **Add a unit:** extend `Unit`, `unit_text()` (CLAP), and `UnitOf()` (AUv2).
 - **Change the algorithm:** change only `compressor.h`, with a test in
   `tests/test_core.cpp`.
 - **Change the version number:** change only `VERSION` in the `project()` command
-  of `CMakeLists.txt`. CMake passes it to `kDescriptor` (CLAP) and to both
-  `Info.plist.in` files. It also calculates the AUv2 `version` integer, which is
+  of `CMakeLists.txt`. CMake passes it to both wrappers as `TBCOMP_VERSION` and
+  to both `Info.plist.in` files. It also calculates the AUv2 `version` integer, which is
   `0xMMMMmmDD` (65536 is 1.0.0).
 
 ## Build and check
@@ -147,6 +160,7 @@ clap-validator validate build/tbcomp.clap
   build directory for it.
 - `auval -v aufx Tbcp BDXt` checks the AUv2 version. The component must be in
   `~/Library/Audio/Plug-Ins/Components/`. Inside `tmux`, `auval` does not find
-  the plugin, so ask the user to run it in a normal terminal window.
+  the plugin, so ask the user to run it in a normal terminal window. Ask for it
+  after every change of the AUv2 wrapper or the parameter table.
 - Each build signs the bundles ad hoc. `LINK_DEPENDS` in `CMakeLists.txt` makes
   the build link and sign again when an `Info.plist.in` file changes.

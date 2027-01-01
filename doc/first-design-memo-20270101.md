@@ -4,7 +4,7 @@ Date: 2027-01-01
 
 This memo describes the design of tbcomp and the work done for its first
 version, up to commit `3bc9833`. The selectable lookahead was added afterwards,
-in commit `aaf69f8`.
+in commit `aaf69f8`, and the display of the version number in `530ae5c`.
 
 ## 1. Overview
 
@@ -16,7 +16,8 @@ Tisserand and Berviller [1]. The name comes from the names of the two authors.
   plugin, host, or operating system code.
 - The only external code is the two plugin SDKs: the CLAP headers and Apple's
   AudioUnitSDK.
-- The plugin has no window of its own. The host shows its controls.
+- The AUv2 version shows Apple's generic view with the version number below the
+  controls. The CLAP version has no window, and the host shows its controls.
 
 Two sources form the basis of the design:
 
@@ -171,6 +172,12 @@ These checks are the reason that the project must never be compiled with
 The CLAP version also has a Bypass parameter, with ID 1000. The AUv2 version
 supports the standard bypass property instead.
 
+The CLAP version also has the read-only parameter "Version number", with ID 1001,
+in the group "About". It is not saved in projects. The AUv2 version does not use a
+parameter for this, because Apple's generic view does not show the text of a
+read-only parameter. Instead, it has a view that contains the generic view and a
+line with the version number.
+
 ## 4. Implementation
 
 | File | Content |
@@ -178,7 +185,7 @@ supports the standard bypass property instead.
 | `src/core/compressor.h` | The algorithm |
 | `src/core/parameters.h` | The parameter table used by both wrappers |
 | `src/clap/` | CLAP wrapper and its `Info.plist` template |
-| `src/au/` | AUv2 wrapper and its `Info.plist` template |
+| `src/au/` | AUv2 wrapper, its view (`view_au.mm`, Objective-C++), and its `Info.plist` template |
 | `tests/test_core.cpp` | Core test, which needs no host or SDK |
 | `CMakeLists.txt` | Build of the test and both plugins |
 
@@ -220,7 +227,8 @@ result with one-pole filters.
 | 6. Ableton Live | none | Tested the AUv2 version in Ableton Live 12 |
 | 7. Listening | `bac69a9` | Compared the new core with the prototype, and chose the defaults |
 | 8. Names and identifiers | `216da9a`, `3bc9833` | Renamed the private members in the code, without a change in the compiled code, and changed the vendor identifiers and the description |
-| 9. Lookahead | `aaf69f8` | Made the lookahead selectable |
+| 9. Lookahead | `aaf69f8`, `36f33f3` | Made the lookahead selectable, and later fixed an error that `auval` found |
+| 10. Version number | `530ae5c` | Showed the version number in both formats |
 
 ## 6. Results
 
@@ -281,11 +289,31 @@ did not affect the audio processing code.
 | Output at 5 ms compared with the core before the change | Identical |
 | `clap-validator` 0.4.1, CLAP version | 33 passed, 0 failed, 0 warnings, 11 skipped |
 | Small test hosts, both formats | The measured delay matches the reported latency for all five values |
-| `auval`, AUv2 version | Passed |
+| `auval`, AUv2 version | Passed in the first run, failed in a later one, and passed after the fix in `36f33f3` |
 | Ableton Live 12: list of choices | Live shows the five choices |
 | Ableton Live 12: set from before the change | Opens with 5 ms |
 | Ableton Live 12: change during playback | Delay compensation is correct for all five values |
 | Ableton Live 12: saving and reopening a set | The value is kept, and delay compensation is correct |
+
+`auval` failed because the plugin did not return the text for a single value of
+the lookahead (`kAudioUnitProperty_ParameterStringFromValue`). Versions from
+`aaf69f8` to `530ae5c`, including the tag `0.2.0`, have this error. The checks in
+Live passed with it. An earlier run of `auval` after `aaf69f8` passed. The reason
+is not known, but it may have checked an older copy of the plugin.
+
+### 6.6 Checks of the version number
+
+| Check | Result |
+| --- | --- |
+| AUv2 view in a small test host, arm64 and x86_64 | The line shows the version, the controls and the parameters follow each other, and closed views are released |
+| CLAP parameter in a small test host | Correct name, group, and text. The saved state does not contain it |
+| Build with another version number | Both plugins show the changed number |
+| `clap-validator` 0.4.1, CLAP version | 33 passed, 0 failed, 0 warnings, 11 skipped |
+| `auval` 1.10.0, AUv2 version | Passed, with the same warning as in section 6.1 |
+| Ableton Live 12: dialog | The line is complete, and readable in light and dark mode |
+| Ableton Live 12: controls | All eight controls work |
+| Ableton Live 12: set from the previous build | Opens with the same settings |
+| Ableton Live 12: change of the lookahead during playback | Delay compensation is correct |
 
 ## 7. Open items
 
@@ -295,7 +323,7 @@ Not tested:
 - The sound with lookahead values other than 5 ms
 - Automation of the lookahead in an AUv2 host
 - The CLAP version in a real host, because Ableton Live does not load CLAP
-  plugins
+  plugins. This includes the display of the version number
 
 Not in the first version:
 
