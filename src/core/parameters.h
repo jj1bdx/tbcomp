@@ -1,3 +1,6 @@
+// Copyright (c) 2027 Kenji Rikitake
+// SPDX-License-Identifier: MIT
+//
 // The parameter list, described once for every wrapper. Standard C++ only.
 #pragma once
 

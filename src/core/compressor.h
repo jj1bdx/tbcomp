@@ -1,3 +1,6 @@
+// Copyright (c) 2027 Kenji Rikitake
+// SPDX-License-Identifier: MIT
+//
 // Stereo compressor with lookahead. The gain control is the automatic gain
 // control (AGC) loop of E. Tisserand and Y. Berviller, "Design and
 // implementation of a new digital automatic gain control", Electronics Letters,

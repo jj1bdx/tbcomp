@@ -1,3 +1,6 @@
+// Copyright (c) 2027 Kenji Rikitake
+// SPDX-License-Identifier: MIT
+//
 // Tests the algorithm directly: no host and no plugin SDK.
 #include <algorithm>
 #include <cmath>

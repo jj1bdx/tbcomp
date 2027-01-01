@@ -1,3 +1,6 @@
+// Copyright (c) 2027 Kenji Rikitake
+// SPDX-License-Identifier: MIT
+//
 // CLAP wrapper: connects dsp::Compressor to a CLAP host. No DSP in this file.
 #include <clap/clap.h>
 

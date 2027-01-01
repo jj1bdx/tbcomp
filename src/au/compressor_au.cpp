@@ -1,3 +1,6 @@
+// Copyright (c) 2027 Kenji Rikitake
+// SPDX-License-Identifier: MIT
+//
 // AUv2 wrapper: connects dsp::Compressor to an AU host. No DSP in this file.
 #include <AudioUnitSDK/AUEffectBase.h>
 

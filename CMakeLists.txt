@@ -1,3 +1,7 @@
+# Copyright (c) 2027 Kenji Rikitake
+#
+# SPDX-License-Identifier: MIT
+
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_OSX_DEPLOYMENT_TARGET
     "11.0"
