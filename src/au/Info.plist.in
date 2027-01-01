@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0</string>
+	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
 	<key>AudioComponents</key>
 	<array>
 		<dict>
@@ -34,7 +34,7 @@
 			<key>description</key>
 			<string>Compressor using Tisserand-Berviller algorithm</string>
 			<key>version</key>
-			<integer>65536</integer>
+			<integer>${AU_VERSION_INTEGER}</integer>
 			<key>factoryFunction</key>
 			<string>CompressorAUFactory</string>
 			<key>sandboxSafe</key>

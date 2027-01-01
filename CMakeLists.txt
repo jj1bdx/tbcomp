@@ -6,6 +6,8 @@ cmake_minimum_required(VERSION 3.21)
 set(CMAKE_OSX_DEPLOYMENT_TARGET
     "11.0"
     CACHE STRING "Minimum macOS version")
+# The plugin version is set only here. Write all three numbers, and keep
+# the second and the third at 255 or less (see AU_VERSION_INTEGER).
 project(
   tbcomp
   VERSION 1.0.0
@@ -45,6 +47,8 @@ add_library(compressor_clap MODULE src/clap/compressor_clap.cpp)
 target_link_libraries(compressor_clap PRIVATE core clap)
 target_compile_features(compressor_clap PRIVATE cxx_std_23)
 target_compile_options(compressor_clap PRIVATE -Wall -Wextra)
+target_compile_definitions(compressor_clap
+                           PRIVATE TBCOMP_VERSION="${PROJECT_VERSION}")
 set_target_properties(
   compressor_clap
   PROPERTIES OUTPUT_NAME tbcomp
@@ -84,6 +88,14 @@ if(APPLE)
     ausdk PUBLIC "-framework AudioToolbox" "-framework CoreAudio"
                  "-framework CoreMIDI" "-framework CoreFoundation")
 
+  # The AUv2 version is one integer, 0xMMMMmmDD (major, minor, dot).
+  # src/au/Info.plist.in uses this variable.
+  math(
+    EXPR
+    AU_VERSION_INTEGER
+    "${PROJECT_VERSION_MAJOR} * 65536 + ${PROJECT_VERSION_MINOR} * 256 + ${PROJECT_VERSION_PATCH}"
+  )
+
   add_library(compressor_au MODULE src/au/compressor_au.cpp)
   target_link_libraries(compressor_au PRIVATE core ausdk)
   target_compile_options(compressor_au PRIVATE -Wall -Wextra)
@@ -95,7 +107,9 @@ if(APPLE)
                BUNDLE TRUE
                BUNDLE_EXTENSION component
                MACOSX_BUNDLE_INFO_PLIST
-               ${CMAKE_CURRENT_SOURCE_DIR}/src/au/Info.plist.in)
+               ${CMAKE_CURRENT_SOURCE_DIR}/src/au/Info.plist.in
+               MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+               MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   # The signature covers Info.plist, which CMake writes when it
   # generates the build files. Link again when its sources change, so

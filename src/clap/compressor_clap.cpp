@@ -30,7 +30,7 @@ const clap_plugin_descriptor_t kDescriptor = {
     .url = "",
     .manual_url = "",
     .support_url = "",
-    .version = "1.0.0",
+    .version = TBCOMP_VERSION, // set in CMakeLists.txt
     .description = "Compressor using Tisserand-Berviller algorithm",
     .features = kFeatures,
 };

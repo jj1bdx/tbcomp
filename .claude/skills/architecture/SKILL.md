@@ -109,9 +109,10 @@ is applied outside the loop.
 - **Add a unit:** extend `Unit`, `unit_text()` (CLAP), and `UnitOf()` (AUv2).
 - **Change the algorithm:** change only `compressor.h`, with a test in
   `tests/test_core.cpp`.
-- **Change the version number:** it is in `CMakeLists.txt`, in `kDescriptor`
-  (CLAP), and in three entries of `src/au/Info.plist.in`, where the `version`
-  integer is `0xMMMMmmpp` (65536 is 1.0.0).
+- **Change the version number:** change only `VERSION` in the `project()` command
+  of `CMakeLists.txt`. CMake passes it to `kDescriptor` (CLAP) and to both
+  `Info.plist.in` files. It also calculates the AUv2 `version` integer, which is
+  `0xMMMMmmDD` (65536 is 1.0.0).
 
 ## Build and check
 
