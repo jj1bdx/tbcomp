@@ -54,6 +54,8 @@ if(APPLE)
     PROPERTIES SUFFIX ""
                BUNDLE TRUE
                BUNDLE_EXTENSION clap
+               MACOSX_BUNDLE_INFO_PLIST
+               ${CMAKE_CURRENT_SOURCE_DIR}/src/clap/Info.plist.in
                MACOSX_BUNDLE_GUI_IDENTIFIER org.k2r.tbcomp
                MACOSX_BUNDLE_BUNDLE_NAME tbcomp
                MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 #include "../core/parameters.h"
 
@@ -55,22 +56,58 @@ const clap_plugin_audio_ports_t kAudioPorts = {.count = ports_count,
 
 // ---- Plugin instance ------------------------------------------------------
 
+// Bypass is a parameter only in CLAP; AUv2 has a property for it. Its ID is far
+// from the shared IDs, so that parameters can be added to kParamSpecs. In the
+// value array it comes after the shared parameters.
+constexpr clap_id kBypassId = 1000;
+constexpr int kBypassIndex = dsp::kParamCount;
+constexpr int kValueCount = dsp::kParamCount + 1;
+
+clap_id id_of(int index) {
+  return index == kBypassIndex ? kBypassId : static_cast<clap_id>(index);
+}
+
+// The place in the value array, or -1 if there is no such parameter.
+int index_of(clap_id id) {
+  if (id == kBypassId) {
+    return kBypassIndex;
+  }
+  return id < dsp::kParamCount ? static_cast<int>(id) : -1;
+}
+
+double default_value(int index) {
+  return index == kBypassIndex ? 0.0 : dsp::kParamSpecs[index].def;
+}
+
+double valid_value(int index, double v) {
+  if (index == kBypassIndex) {
+    return v >= 1.0 ? 1.0 : 0.0; // stepped: CLAP discards the fraction
+  }
+  return dsp::clamp_param(index, v);
+}
+
 struct Plugin {
   clap_plugin_t plugin{};    // what the host sees
-  const clap_host_t *host{}; // unused here; needed for host callbacks
+  const clap_host_t *host{}; // for calls to the host
   dsp::Compressor core;      // used only on the audio thread, or when inactive
-  std::atomic<double> values[dsp::kParamCount]; // shared by both threads
+  std::atomic<double> values[kValueCount]; // shared by both threads
 
   Plugin() {
-    for (int i = 0; i < dsp::kParamCount; ++i) {
-      values[i].store(dsp::kParamSpecs[i].def);
+    for (int i = 0; i < kValueCount; ++i) {
+      values[i].store(default_value(i));
     }
   }
   uint32_t reported_latency = 0;
 
+  double value(int index) const {
+    return values[index].load(std::memory_order_relaxed);
+  }
+
   void update_core() {
-    core.set_params(dsp::make_params(
-        [this](int id) { return values[id].load(std::memory_order_relaxed); }));
+    dsp::CompressorParams p =
+        dsp::make_params([this](int id) { return value(id); });
+    p.bypass = value(kBypassIndex) != 0.0;
+    core.set_params(p);
   }
 };
 
@@ -94,53 +131,75 @@ const char *unit_text(dsp::Unit u) {
   return "";
 }
 
-uint32_t params_count(const clap_plugin_t *) { return dsp::kParamCount; }
+uint32_t params_count(const clap_plugin_t *) { return kValueCount; }
 
 bool params_get_info(const clap_plugin_t *, uint32_t index,
                      clap_param_info_t *info) {
-  if (index >= dsp::kParamCount) {
+  if (index >= kValueCount) {
     return false;
   }
-  const dsp::ParamSpec &spec = dsp::kParamSpecs[index];
   *info = {};
-  info->id = index;
+  info->id = id_of(static_cast<int>(index));
   info->flags = CLAP_PARAM_IS_AUTOMATABLE;
-  std::snprintf(info->name, sizeof(info->name), "%s", spec.name);
-  info->min_value = spec.min;
-  info->max_value = spec.max;
-  info->default_value = spec.def;
+  info->default_value = default_value(static_cast<int>(index));
+  const char *name = "Bypass";
+  if (index == kBypassIndex) {
+    info->flags |= CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_BYPASS;
+    info->min_value = 0.0;
+    info->max_value = 1.0;
+  } else {
+    const dsp::ParamSpec &spec = dsp::kParamSpecs[index];
+    name = spec.name;
+    info->min_value = spec.min;
+    info->max_value = spec.max;
+  }
+  std::snprintf(info->name, sizeof(info->name), "%s", name);
   return true;
 }
 
 bool params_get_value(const clap_plugin_t *p, clap_id id, double *value) {
-  if (id >= dsp::kParamCount) {
+  const int index = index_of(id);
+  if (index < 0) {
     return false;
   }
-  *value = self_of(p)->values[id].load(std::memory_order_relaxed);
+  *value = self_of(p)->value(index);
   return true;
 }
 
 bool params_value_to_text(const clap_plugin_t *, clap_id id, double value,
                           char *out, uint32_t size) {
-  if (id >= dsp::kParamCount) {
+  const int index = index_of(id);
+  if (index < 0) {
     return false;
   }
-  std::snprintf(out, size, "%.2f %s", value,
-                unit_text(dsp::kParamSpecs[id].unit));
+  if (index == kBypassIndex) {
+    std::snprintf(out, size, "%s", value >= 1.0 ? "On" : "Off");
+  } else {
+    std::snprintf(out, size, "%.2f %s", value,
+                  unit_text(dsp::kParamSpecs[index].unit));
+  }
   return true;
 }
 
 bool params_text_to_value(const clap_plugin_t *, clap_id id, const char *text,
                           double *value) {
-  if (id >= dsp::kParamCount) {
+  const int index = index_of(id);
+  if (index < 0) {
     return false;
+  }
+  if (index == kBypassIndex) {
+    const bool on = std::strcmp(text, "On") == 0;
+    if (on || std::strcmp(text, "Off") == 0) {
+      *value = on ? 1.0 : 0.0;
+      return true;
+    }
   }
   char *end = nullptr;
   const double v = std::strtod(text, &end);
   if (end == text || !std::isfinite(v)) {
     return false;
   }
-  *value = dsp::clamp_param(static_cast<int>(id), v);
+  *value = valid_value(index, v);
   return true;
 }
 
@@ -150,10 +209,10 @@ void handle_event(Plugin *self, const clap_event_header_t *h) {
     return;
   }
   const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(h);
-  if (ev->param_id < dsp::kParamCount) {
-    self->values[ev->param_id].store(
-        dsp::clamp_param(static_cast<int>(ev->param_id), ev->value),
-        std::memory_order_relaxed);
+  const int index = index_of(ev->param_id);
+  if (index >= 0) {
+    self->values[index].store(valid_value(index, ev->value),
+                              std::memory_order_relaxed);
   }
 }
 
@@ -174,16 +233,33 @@ const clap_plugin_params_t kParams = {
     .flush = params_flush,
 };
 
-// ---- State extension: save and restore the value with the project ---------
+// ---- State extension: save and restore the values with the project --------
 
-bool state_save(const clap_plugin_t *p, const clap_ostream_t *stream) {
-  double v[dsp::kParamCount];
-  for (int i = 0; i < dsp::kParamCount; ++i) {
-    v[i] = self_of(p)->values[i].load();
-  }
-  const char *src = reinterpret_cast<const char *>(v);
-  for (uint64_t done = 0; done < sizeof(v);) {
-    const int64_t n = stream->write(stream, src + done, sizeof(v) - done);
+// Format: a header, then `count` entries. The entries carry the parameter ID,
+// so a state stays readable when parameters are added: a missing parameter gets
+// its default, and an unknown one is ignored. Numbers are little-endian, like
+// both CPU types this plugin is built for.
+struct StateHeader {
+  char magic[4];
+  uint32_t version; // change it only if old code cannot read the new layout
+  uint32_t count;
+};
+struct StateEntry {
+  uint32_t id;
+  uint32_t reserved; // 0
+  double value;
+};
+static_assert(sizeof(StateHeader) == 12 && sizeof(StateEntry) == 16);
+
+constexpr char kStateMagic[4] = {'T', 'B', 'C', 'P'};
+constexpr uint32_t kStateVersion = 1;
+constexpr uint32_t kMaxStateEntries = 1024;
+
+// The host may transfer fewer bytes per call than requested.
+bool write_all(const clap_ostream_t *stream, const void *data, uint64_t size) {
+  const char *src = static_cast<const char *>(data);
+  for (uint64_t done = 0; done < size;) {
+    const int64_t n = stream->write(stream, src + done, size - done);
     if (n <= 0) {
       return false;
     }
@@ -192,23 +268,67 @@ bool state_save(const clap_plugin_t *p, const clap_ostream_t *stream) {
   return true;
 }
 
-bool state_load(const clap_plugin_t *p, const clap_istream_t *stream) {
-  double v[dsp::kParamCount];
-  char *dst = reinterpret_cast<char *>(v);
-  for (uint64_t done = 0; done < sizeof(v);) {
-    const int64_t n = stream->read(stream, dst + done, sizeof(v) - done);
+bool read_all(const clap_istream_t *stream, void *data, uint64_t size) {
+  char *dst = static_cast<char *>(data);
+  for (uint64_t done = 0; done < size;) {
+    const int64_t n = stream->read(stream, dst + done, size - done);
     if (n <= 0) {
       return false;
     }
     done += static_cast<uint64_t>(n);
   }
-  for (double x : v) {
-    if (!std::isfinite(x)) {
+  return true;
+}
+
+bool state_save(const clap_plugin_t *p, const clap_ostream_t *stream) {
+  StateHeader header{{}, kStateVersion, kValueCount};
+  std::copy(std::begin(kStateMagic), std::end(kStateMagic), header.magic);
+  if (!write_all(stream, &header, sizeof(header))) {
+    return false;
+  }
+  for (int i = 0; i < kValueCount; ++i) {
+    const StateEntry entry{id_of(i), 0, self_of(p)->value(i)};
+    if (!write_all(stream, &entry, sizeof(entry))) {
       return false;
     }
   }
-  for (int i = 0; i < dsp::kParamCount; ++i) {
-    self_of(p)->values[i].store(dsp::clamp_param(i, v[i]));
+  return true;
+}
+
+// Changes nothing unless the whole state is valid.
+bool state_load(const clap_plugin_t *p, const clap_istream_t *stream) {
+  StateHeader header;
+  if (!read_all(stream, &header, sizeof(header)) ||
+      !std::equal(std::begin(kStateMagic), std::end(kStateMagic),
+                  header.magic) ||
+      header.version != kStateVersion || header.count > kMaxStateEntries) {
+    return false;
+  }
+  double loaded[kValueCount];
+  for (int i = 0; i < kValueCount; ++i) {
+    loaded[i] = default_value(i);
+  }
+  for (uint32_t n = 0; n < header.count; ++n) {
+    StateEntry entry;
+    if (!read_all(stream, &entry, sizeof(entry)) ||
+        !std::isfinite(entry.value)) {
+      return false;
+    }
+    const int index = index_of(entry.id);
+    if (index >= 0) {
+      loaded[index] = valid_value(index, entry.value);
+    }
+  }
+  Plugin *self = self_of(p);
+  for (int i = 0; i < kValueCount; ++i) {
+    self->values[i].store(loaded[i], std::memory_order_relaxed);
+  }
+
+  // The host must read the values again to show them.
+  const auto *ext = static_cast<const clap_host_params_t *>(
+      self->host->get_extension(self->host, CLAP_EXT_PARAMS));
+  if (ext != nullptr && ext->rescan != nullptr) {
+    ext->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
   }
   return true;
 }
@@ -288,6 +408,10 @@ clap_process_status plugin_process(const clap_plugin_t *p,
     float *op[] = {out.data32[0] + frame, out.data32[1] + frame};
     self->core.process(ip, op, static_cast<int>(end - frame));
     frame = end;
+  }
+  // Events that are left when the block is empty.
+  for (; next < event_count; ++next) {
+    handle_event(self, events->get(events, next));
   }
   out.constant_mask = 0;
   return CLAP_PROCESS_TAIL; // keep running until the delay line is empty
