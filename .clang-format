@@ -285,5 +285,11 @@ WhitespaceSensitiveMacros:
   - PP_STRINGIZE
   - STRINGIZE
 WrapNamespaceBodyWithEmptyLines: Leave
+---
+# For src/au/view_au.mm
+Language:        ObjC
+BasedOnStyle:    LLVM
+ColumnLimit:     80
+IndentWidth:     2
 ...
 

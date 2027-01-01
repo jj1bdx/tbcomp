@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "../core/parameters.h"
+#include "view_au.h"
 
 class CompressorAU : public ausdk::AUEffectBase {
   using Base = ausdk::AUEffectBase;
@@ -80,6 +81,27 @@ public:
       *outInfo = kChannels;
     }
     return 1;
+  }
+
+  // The host asks for the plugin's view with kAudioUnitProperty_CocoaUI.
+  OSStatus GetPropertyInfo(AudioUnitPropertyID id, AudioUnitScope scope,
+                           AudioUnitElement element, UInt32 &outDataSize,
+                           bool &outWritable) override {
+    if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
+      outDataSize = sizeof(AudioUnitCocoaViewInfo);
+      outWritable = false;
+      return noErr;
+    }
+    return Base::GetPropertyInfo(id, scope, element, outDataSize, outWritable);
+  }
+
+  OSStatus GetProperty(AudioUnitPropertyID id, AudioUnitScope scope,
+                       AudioUnitElement element, void *outData) override {
+    if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
+      *static_cast<AudioUnitCocoaViewInfo *>(outData) = CopyViewInfo();
+      return noErr;
+    }
+    return Base::GetProperty(id, scope, element, outData);
   }
 
   OSStatus GetParameterInfo(AudioUnitScope scope, AudioUnitParameterID id,

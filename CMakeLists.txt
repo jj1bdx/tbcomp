@@ -96,14 +96,25 @@ if(APPLE)
     "${PROJECT_VERSION_MAJOR} * 65536 + ${PROJECT_VERSION_MINOR} * 256 + ${PROJECT_VERSION_PATCH}"
   )
 
-  add_library(compressor_au MODULE src/au/compressor_au.cpp)
-  target_link_libraries(compressor_au PRIVATE core ausdk)
+  # The view is Objective-C++. AppKit and CoreAudioKit are part of
+  # macOS.
+  enable_language(OBJCXX)
+  add_library(compressor_au MODULE src/au/compressor_au.cpp
+                                   src/au/view_au.mm)
+  set_source_files_properties(src/au/view_au.mm
+                              PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(
+    compressor_au PRIVATE core ausdk "-framework AppKit"
+                          "-framework CoreAudioKit")
   target_compile_options(compressor_au PRIVATE -Wall -Wextra)
+  target_compile_definitions(
+    compressor_au PRIVATE TBCOMP_VERSION="${PROJECT_VERSION}")
   set_target_properties(
     compressor_au
     PROPERTIES OUTPUT_NAME tbcomp
                PREFIX ""
                CXX_VISIBILITY_PRESET hidden
+               OBJCXX_VISIBILITY_PRESET hidden
                BUNDLE TRUE
                BUNDLE_EXTENSION component
                MACOSX_BUNDLE_INFO_PLIST

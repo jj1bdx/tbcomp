@@ -66,6 +66,11 @@ constexpr clap_id kBypassId = 1000;
 constexpr int kBypassIndex = dsp::kParamCount;
 constexpr int kValueCount = dsp::kParamCount + 1;
 
+// Shows the version of the plugin in the controls that the host draws. It is
+// read-only and the last in the list. It has no value in the array, so it is
+// not saved and no event changes it.
+constexpr clap_id kVersionId = 1001;
+
 clap_id id_of(int index) {
   return index == kBypassIndex ? kBypassId : static_cast<clap_id>(index);
 }
@@ -155,11 +160,26 @@ const char *unit_text(dsp::Unit u) {
   return "";
 }
 
-uint32_t params_count(const clap_plugin_t *) { return kValueCount; }
+uint32_t params_count(const clap_plugin_t *) {
+  return kValueCount + 1; // and the version
+}
+
+void get_version_info(clap_param_info_t *info) {
+  *info = {}; // the only value is 0
+  info->id = kVersionId;
+  info->flags =
+      CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+  std::snprintf(info->name, sizeof(info->name), "Version number");
+  std::snprintf(info->module, sizeof(info->module), "About");
+}
 
 bool params_get_info(const clap_plugin_t *, uint32_t index,
                      clap_param_info_t *info) {
-  if (index >= kValueCount) {
+  if (index == kValueCount) {
+    get_version_info(info);
+    return true;
+  }
+  if (index > kValueCount) {
     return false;
   }
   *info = {};
@@ -186,6 +206,10 @@ bool params_get_info(const clap_plugin_t *, uint32_t index,
 }
 
 bool params_get_value(const clap_plugin_t *p, clap_id id, double *value) {
+  if (id == kVersionId) {
+    *value = 0.0;
+    return true;
+  }
   const int index = index_of(id);
   if (index < 0) {
     return false;
@@ -196,6 +220,10 @@ bool params_get_value(const clap_plugin_t *p, clap_id id, double *value) {
 
 bool params_value_to_text(const clap_plugin_t *, clap_id id, double value,
                           char *out, uint32_t size) {
+  if (id == kVersionId) {
+    std::snprintf(out, size, "%s", TBCOMP_VERSION);
+    return true;
+  }
   const int index = index_of(id);
   if (index < 0) {
     return false;
@@ -214,6 +242,10 @@ bool params_value_to_text(const clap_plugin_t *, clap_id id, double value,
 
 bool params_text_to_value(const clap_plugin_t *, clap_id id, const char *text,
                           double *value) {
+  if (id == kVersionId) {
+    *value = 0.0;
+    return std::strcmp(text, TBCOMP_VERSION) == 0;
+  }
   const int index = index_of(id);
   if (index < 0) {
     return false;
