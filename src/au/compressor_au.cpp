@@ -24,14 +24,14 @@ public:
   }
 
   // In seconds, not samples. The host may ask before Initialize().
-  Float64 GetLatency() AUSDK_RTSAFE override {
+  Float64 GetLatency() noexcept AUSDK_RTSAFE override {
     const Float64 rate = GetSampleRate();
     return dsp::Compressor::lookahead_samples(rate) / rate;
   }
 
   // The base class would bypass without the delay and shift the audio by 5 ms,
   // so the core handles bypass instead.
-  bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
+  bool ShouldBypassEffect() noexcept AUSDK_RTSAFE override { return false; }
 
   OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
     core_.reset();
@@ -74,7 +74,7 @@ public:
   // Audio thread. The base class splits the block at scheduled changes.
   OSStatus ProcessBufferLists(AudioUnitRenderActionFlags &ioActionFlags,
                               const AudioBufferList &in, AudioBufferList &out,
-                              UInt32 frames) AUSDK_RTSAFE override {
+                              UInt32 frames) noexcept AUSDK_RTSAFE override {
     if (in.mNumberBuffers != 2 || out.mNumberBuffers != 2) {
       return kAudioUnitErr_FormatNotSupported;
     }
