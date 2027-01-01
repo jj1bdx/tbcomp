@@ -2,8 +2,6 @@
 
 Date: 2027-01-01
 
-Status: draft
-
 This memo is the design reference for tbcomp. It describes the algorithm, the
 code, the tests, and the reasons for the design, as of version 0.3.1 and commit
 `81818d8`. It replaces the
