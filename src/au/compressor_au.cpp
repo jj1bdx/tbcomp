@@ -83,23 +83,47 @@ public:
     return 1;
   }
 
-  // The host asks for the plugin's view with kAudioUnitProperty_CocoaUI.
+  // The base class does not know these properties: the plugin's view, and the
+  // text for a value of a parameter with ValuesHaveStrings. auval requires the
+  // text, in addition to the list from GetParameterValueStrings().
   OSStatus GetPropertyInfo(AudioUnitPropertyID id, AudioUnitScope scope,
                            AudioUnitElement element, UInt32 &outDataSize,
                            bool &outWritable) override {
-    if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
-      outDataSize = sizeof(AudioUnitCocoaViewInfo);
+    if (scope == kAudioUnitScope_Global) {
       outWritable = false;
-      return noErr;
+      switch (id) {
+      case kAudioUnitProperty_CocoaUI:
+        outDataSize = sizeof(AudioUnitCocoaViewInfo);
+        return noErr;
+      case kAudioUnitProperty_ParameterStringFromValue:
+        outDataSize = sizeof(AudioUnitParameterStringFromValue);
+        return noErr;
+      case kAudioUnitProperty_ParameterValueFromString:
+        outDataSize = sizeof(AudioUnitParameterValueFromString);
+        return noErr;
+      default:
+        break;
+      }
     }
     return Base::GetPropertyInfo(id, scope, element, outDataSize, outWritable);
   }
 
   OSStatus GetProperty(AudioUnitPropertyID id, AudioUnitScope scope,
                        AudioUnitElement element, void *outData) override {
-    if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
-      *static_cast<AudioUnitCocoaViewInfo *>(outData) = CopyViewInfo();
-      return noErr;
+    if (scope == kAudioUnitScope_Global) {
+      switch (id) {
+      case kAudioUnitProperty_CocoaUI:
+        *static_cast<AudioUnitCocoaViewInfo *>(outData) = CopyViewInfo();
+        return noErr;
+      case kAudioUnitProperty_ParameterStringFromValue:
+        return StringFromValue(
+            *static_cast<AudioUnitParameterStringFromValue *>(outData));
+      case kAudioUnitProperty_ParameterValueFromString:
+        return ValueFromString(
+            *static_cast<AudioUnitParameterValueFromString *>(outData));
+      default:
+        break;
+      }
     }
     return Base::GetProperty(id, scope, element, outData);
   }
@@ -149,10 +173,7 @@ public:
         CFArrayCreateMutable(kCFAllocatorDefault, dsp::kLookaheadChoiceCount,
                              &kCFTypeArrayCallBacks);
     for (const double ms : dsp::kLookaheadChoicesMs) {
-      char text[16];
-      std::snprintf(text, sizeof(text), "%.0f ms", ms);
-      CFStringRef string = CFStringCreateWithCString(kCFAllocatorDefault, text,
-                                                     kCFStringEncodingUTF8);
+      CFStringRef string = CreateLookaheadText(ms);
       CFArrayAppendValue(strings, string);
       CFRelease(string);
     }
@@ -209,6 +230,40 @@ private:
     std::recursive_mutex mutex;
     CompressorAU *au;
   };
+
+  static CFStringRef CreateLookaheadText(double ms) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%.0f ms", ms);
+    return CFStringCreateWithCString(kCFAllocatorDefault, text,
+                                     kCFStringEncodingUTF8);
+  }
+
+  // Without inValue, the host asks for the current value. It releases the text.
+  OSStatus StringFromValue(AudioUnitParameterStringFromValue &data) {
+    if (data.inParamID != dsp::kLookahead) {
+      return kAudioUnitErr_InvalidProperty;
+    }
+    data.outString = CreateLookaheadText(data.inValue != nullptr
+                                             ? dsp::lookahead_ms(*data.inValue)
+                                             : SelectedLookahead());
+    return noErr;
+  }
+
+  OSStatus ValueFromString(AudioUnitParameterValueFromString &data) {
+    if (data.inParamID != dsp::kLookahead) {
+      return kAudioUnitErr_InvalidProperty;
+    }
+    for (int i = 0; i < dsp::kLookaheadChoiceCount; ++i) {
+      CFStringRef text = CreateLookaheadText(dsp::kLookaheadChoicesMs[i]);
+      const bool found = CFEqual(text, data.inString);
+      CFRelease(text);
+      if (found) {
+        data.outValue = static_cast<AudioUnitParameterValue>(i);
+        return noErr;
+      }
+    }
+    return kAudioUnitErr_InvalidPropertyValue;
+  }
 
   void LatencyChanged() {
     PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
