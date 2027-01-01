@@ -1,0 +1,250 @@
+# tbcomp: first design memo
+
+Date: 2027-01-01
+
+This memo describes the design of tbcomp and the work done for its first
+version, up to commit `bac69a9`.
+
+## 1. Overview
+
+tbcomp is a stereo compressor plugin for macOS, in two formats: CLAP and AUv2.
+Its gain control is based on the automatic gain control (AGC) algorithm of
+Tisserand and Berviller [1]. The name comes from the names of the two authors.
+
+- The algorithm is plain C++ that uses only the standard library. It contains no
+  plugin, host, or operating system code.
+- The only external code is the two plugin SDKs: the CLAP headers and Apple's
+  AudioUnitSDK.
+- The plugin has no window of its own. The host shows its controls.
+
+Two sources form the basis of the design:
+
+- **The Tisserand-Berviller paper [1]** gives the gain recursion.
+- **airspy-fmradion [2]**, a software radio receiver, uses the same recursion
+  for its intermediate-frequency (IF) and audio AGCs. tbcomp also uses three
+  features of those AGCs: a lower limit on the gain change per sample, separate
+  rates for falling and rising gain, and a hang time before the gain rises.
+
+## 2. Algorithm
+
+### 2.1 From AGC to compressor
+
+With a target level of 1, the recursion in the paper is:
+
+```text
+y = g * x
+g = g * (1 + d * (1 - y^2)),   d = 1 / (2 * tau * Fs)
+```
+
+Here x is the input, y the output, g the gain, tau the time constant, and Fs the
+sample rate.
+
+An AGC brings all signals to the same level. A compressor must leave signals
+below a threshold unchanged and reduce louder signals by a finite ratio. Two
+changes do this:
+
+1. **Threshold:** the loop input is divided by the threshold level, and g is
+   limited to at most 1. Below the threshold the gain is 1. Above it, the loop
+   brings the level to the threshold.
+2. **Ratio:** if the loop reduces the level by r dB, the output is reduced by
+   `(1 - 1/ratio) * r` dB.
+
+For a constant level above the threshold, this gives the usual compressor curve:
+
+```text
+output level = threshold + (input level - threshold) / ratio
+```
+
+With an infinite ratio, equal rates, no lookahead, and matching limits and
+makeup gain, the core gives the same output as the audio AGC recursion of
+airspy-fmradion, within float rounding. One of the core tests checks this.
+
+### 2.2 Lower limit on the gain change
+
+The factor `1 + d * (1 - y^2)` is a first-order approximation of an exponential.
+It becomes zero or negative when the level is far above the target. For this
+reason airspy-fmradion limits the factor to at least 0.1 in its audio AGC and at
+least 0.5 in its IF AGC.
+
+tbcomp uses 0.5, which is -6 dB per sample. A limit lower than about the square
+root of d lets the gain fall too far. With a 0.1 ms attack at 48 kHz, d is 0.104
+and its square root is 0.323. In a simulation of steps of 1 to 80 dB above the
+threshold, a limit of 0.1 gave up to 10 dB of undershoot, and a limit of 0.5
+gave none.
+
+### 2.3 Lookahead and peak hold
+
+The audio is delayed by 5 ms, and the loop receives the largest absolute sample
+value of the last 5 ms. The gain can therefore fall before a loud sound reaches
+the output. The plugin reports the delay to the host as latency.
+
+The peak hold is a departure from the paper, where the loop needs no separate
+level detector. It was chosen for these reasons:
+
+- It lowers distortion at low frequencies. In a simulation with a 50 Hz sine, a
+  10 ms attack, and a 100 ms release, total harmonic distortion fell from 0.318%
+  to 0.076%.
+- It reacts to single-sample peaks. With a 10 ms attack, a full-scale sample
+  20 dB above the threshold is reduced by 12.0 dB at a 4:1 ratio, instead of
+  0.55 dB. The full reduction is 15 dB.
+- The threshold always refers to the peak level, whatever the time settings are.
+
+The disadvantage is that material with high peaks is compressed more than with a
+detector that measures average power.
+
+### 2.4 Attack, release, and hold
+
+Attack and Release set tau for falling and rising gain. They are time constants
+of the loop, so they differ from those of a compressor that smooths the gain in
+dB:
+
+- **Attack:** larger steps are corrected faster. A level far above the threshold
+  comes within 1 dB of it in about 1.6 times the attack time.
+- **Release:** when the input falls far below the threshold, the loop gain rises
+  at 4.34 / tau dB per second. At 200 ms this is about 22 dB/s, or about 16 dB/s
+  at the output with a 4:1 ratio.
+- **Hold:** the gain stays constant for this time after the level was last at or
+  above the target. The gain then does not rise in short gaps.
+
+### 2.5 Stereo link
+
+Each channel has its own gain loop. The link moves the reduction of each channel
+toward the larger of the two reductions, in dB. At 100%, both channels get the
+same gain, so the stereo image does not move.
+
+### 2.6 Parameter changes and invalid values
+
+- Ratio, stereo link, makeup gain, and bypass are smoothed with a time constant
+  of 10 ms, to prevent clicks. The threshold needs no smoothing, because the
+  loop follows it at the attack or release rate.
+- Bypass keeps the 5 ms delay, so the timing does not change.
+- Input samples that are NaN or infinite are treated as silence. The gain
+  returns to 1 if it is ever not finite. Parameter values that are not finite
+  are replaced by the default.
+
+These checks are the reason that the project must never be compiled with
+`-ffast-math`, which lets the compiler remove them.
+
+## 3. Parameters
+
+| ID | Name | Range | Default |
+| --- | --- | --- | --- |
+| 0 | Threshold | -60 to 0 dB | -20 dB |
+| 1 | Ratio | 1 to 20 : 1 | 4 : 1 |
+| 2 | Attack | 0.1 to 200 ms | 10 ms |
+| 3 | Release | 5 to 2000 ms | 200 ms |
+| 4 | Stereo Link | 0 to 100% | 100% |
+| 5 | Makeup | 0 to 24 dB | 0 dB |
+| 6 | Hold | 0 to 1000 ms | 0 ms |
+
+The CLAP version also has a Bypass parameter, with ID 1000. The AUv2 version
+supports the standard bypass property instead.
+
+## 4. Implementation
+
+| File | Content |
+| --- | --- |
+| `src/core/compressor.h` | The algorithm |
+| `src/core/parameters.h` | The parameter table used by both wrappers |
+| `src/clap/` | CLAP wrapper and its `Info.plist` template |
+| `src/au/` | AUv2 wrapper and its `Info.plist` template |
+| `tests/test_core.cpp` | Core test, which needs no host or SDK |
+| `CMakeLists.txt` | Build of the test and both plugins |
+
+- **Language:** C++23 for the whole project, because AudioUnitSDK 1.4.0 requires
+  it.
+- **SDKs:** CLAP 1.2.6 and AudioUnitSDK 1.4.0. CMake downloads both, each pinned
+  to a commit.
+- **Architectures:** the plugins were built for arm64 and x86_64. The minimum
+  macOS version is set to 11.0.
+- **CLAP state:** the saved state has an identifier, a format version, and the
+  ID of each value. Parameters can be added later without making old states
+  unreadable. Invalid data is rejected without changing any value.
+- **Signing:** ad hoc only, for local use.
+
+| Identifier | Value |
+| --- | --- |
+| CLAP plugin ID | `org.k2r.tbcomp` |
+| AUv2 bundle identifier | `org.k2r.tbcomp.au` |
+| AUv2 type, subtype, manufacturer | `aufx`, `Tbcp`, `K2ro` |
+
+Saved projects refer to these identifiers, so they must not change.
+
+## 5. Development
+
+The work started from a prototype with a conventional gain computer: it
+calculated the level in dB, applied the threshold and ratio, and smoothed the
+result with one-pole filters.
+
+| Step | Commit | Work |
+| --- | --- | --- |
+| 1. Project setup | `0abe17e`, `5a5c04b` | Added the prototype under the new name, with C++23 and pinned SDKs |
+| 2 and 3. Core | `9beb137` | Wrote the new tests first, then replaced the gain computer with the AGC loop |
+| 4. CLAP wrapper | `6266b1b` | Added bypass, the versioned state format, and the notice to the host after loading a state |
+| 5. AUv2 wrapper | `04d60f4` | Removed the compiler warnings and validated the plugin |
+| 6. Ableton Live | none | Tested the AUv2 version in Ableton Live 12 |
+| 7. Listening | `bac69a9` | Compared the new core with the prototype, and chose the defaults |
+
+## 6. Results
+
+### 6.1 Automatic tests
+
+| Check | Result |
+| --- | --- |
+| Core test | All 62 checks pass on arm64, on x86_64 under Rosetta, and with the address and undefined-behavior sanitizers |
+| `clap-validator` 0.4.1, CLAP version | 33 passed, 0 failed, 0 warnings, 11 skipped (optional features) |
+| `auval` 1.10.0, AUv2 version | Passed, with one warning: the recommended Tail Time property is not supported |
+| Processing time of the core | About 30 ns per stereo frame, against 38 ns for the prototype |
+
+`auval` was run before the default release was changed from 100 to 200 ms, and
+was not repeated. The processing time was also measured before that change.
+
+`auval` did not find the plugin when it was started inside `tmux`. It worked in
+a normal terminal window.
+
+### 6.2 Ableton Live, AUv2 version
+
+| Check | Result |
+| --- | --- |
+| Controls | Basic tests passed |
+| Bypass with Live's device switch | Passed |
+| Automation | Passed, no clicks or crackling |
+| Saving and reopening a set | Passed |
+| Latency compensation at 44.1, 48, and 96 kHz | Passed |
+
+### 6.3 Listening
+
+The new core and the prototype were compared in Ableton Live on one music file.
+There were no clicks, no distortion, and no heavy pumping. A small amount of
+pumping is expected from compression. The new core was preferred.
+
+Based on this test, the default attack stays at 10 ms and the default release
+changed from 100 to 200 ms. The default hold stays at 0 ms.
+
+## 7. Open items
+
+Not tested:
+
+- Speech and drums
+- The CLAP version in a real host, because Ableton Live does not load CLAP
+  plugins
+
+Not in the first version:
+
+- A window with a gain reduction meter
+- Adjustable lookahead, sidechain input, soft knee, and detection of average
+  power
+- Automatic makeup gain
+- VST3 and AUv3 formats, and versions for Windows and Linux
+- Developer ID signing and notarization
+
+## References
+
+1. E. Tisserand and Y. Berviller, "Design and implementation of a new digital
+   automatic gain control," *Electronics Letters*, vol. 52, no. 22,
+   pp. 1847-1849, 2016. DOI:
+   [10.1049/el.2016.1398](https://doi.org/10.1049/el.2016.1398). Open-access
+   version: [hal-01397371](https://hal.univ-lorraine.fr/hal-01397371).
+2. airspy-fmradion, a software decoder for FM and AM broadcast radio. Source
+   code: <https://github.com/jj1bdx/airspy-fmradion>. The AGCs are in the
+   classes `IfSimpleAgc` and `AfSimpleAgc`.
