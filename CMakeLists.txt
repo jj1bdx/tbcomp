@@ -1,0 +1,100 @@
+cmake_minimum_required(VERSION 3.21)
+set(CMAKE_OSX_DEPLOYMENT_TARGET
+    "11.0"
+    CACHE STRING "Minimum macOS version")
+project(
+  tbcomp
+  VERSION 1.0.0
+  LANGUAGES C CXX)
+include(FetchContent)
+enable_testing()
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(
+  TBCOMP_SANITIZE
+  "Build the core test with address and undefined-behavior sanitizers"
+  OFF)
+
+# ---- Core: headers only, no dependencies ----
+add_library(core INTERFACE)
+target_include_directories(core INTERFACE src/core)
+target_compile_features(core INTERFACE cxx_std_23)
+
+add_executable(test_core tests/test_core.cpp)
+target_link_libraries(test_core PRIVATE core)
+if(TBCOMP_SANITIZE)
+  target_compile_options(test_core PRIVATE -fsanitize=address,undefined
+                                           -fno-sanitize-recover=all)
+  target_link_options(test_core PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME core COMMAND test_core)
+
+# ---- CLAP wrapper ----
+# The commit is version 1.2.6, pinned because a tag can be moved.
+FetchContent_Declare(
+  clap
+  GIT_REPOSITORY https://github.com/free-audio/clap.git
+  GIT_TAG 69a69252fdd6ac1d06e246d9a04c0a89d9607a17)
+FetchContent_MakeAvailable(clap)
+
+add_library(compressor_clap MODULE src/clap/compressor_clap.cpp)
+target_link_libraries(compressor_clap PRIVATE core clap)
+target_compile_features(compressor_clap PRIVATE cxx_std_23)
+target_compile_options(compressor_clap PRIVATE -Wall -Wextra)
+set_target_properties(
+  compressor_clap
+  PROPERTIES OUTPUT_NAME tbcomp
+             PREFIX ""
+             SUFFIX ".clap"
+             CXX_VISIBILITY_PRESET hidden)
+
+if(APPLE)
+  set_target_properties(
+    compressor_clap
+    PROPERTIES SUFFIX ""
+               BUNDLE TRUE
+               BUNDLE_EXTENSION clap
+               MACOSX_BUNDLE_GUI_IDENTIFIER org.k2r.tbcomp
+               MACOSX_BUNDLE_BUNDLE_NAME tbcomp
+               MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+               MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+
+  # ---- AUv2 wrapper ----
+  # Apple's AudioUnitSDK has no CMakeLists.txt, so this only downloads
+  # it. The commit is version 1.4.0, pinned because a tag can be moved.
+  FetchContent_Declare(
+    AudioUnitSDK
+    GIT_REPOSITORY https://github.com/apple/AudioUnitSDK.git
+    GIT_TAG bd98b31feff57a15989fcfab4cd86dc63382b1ac)
+  FetchContent_MakeAvailable(AudioUnitSDK)
+  file(GLOB AUSDK_SOURCES
+       ${audiounitsdk_SOURCE_DIR}/src/AudioUnitSDK/*.cpp)
+  add_library(ausdk STATIC ${AUSDK_SOURCES})
+  target_include_directories(ausdk SYSTEM
+                             PUBLIC ${audiounitsdk_SOURCE_DIR}/include)
+  target_compile_features(ausdk PUBLIC cxx_std_23)
+  set_target_properties(ausdk PROPERTIES CXX_VISIBILITY_PRESET hidden)
+  target_link_libraries(
+    ausdk PUBLIC "-framework AudioToolbox" "-framework CoreAudio"
+                 "-framework CoreMIDI" "-framework CoreFoundation")
+
+  add_library(compressor_au MODULE src/au/compressor_au.cpp)
+  target_link_libraries(compressor_au PRIVATE core ausdk)
+  target_compile_options(compressor_au PRIVATE -Wall -Wextra)
+  set_target_properties(
+    compressor_au
+    PROPERTIES OUTPUT_NAME tbcomp
+               PREFIX ""
+               CXX_VISIBILITY_PRESET hidden
+               BUNDLE TRUE
+               BUNDLE_EXTENSION component
+               MACOSX_BUNDLE_INFO_PLIST
+               ${CMAKE_CURRENT_SOURCE_DIR}/src/au/Info.plist.in)
+
+  foreach(t compressor_clap compressor_au)
+    add_custom_command(
+      TARGET ${t}
+      POST_BUILD
+      COMMAND codesign -f -s - $<TARGET_BUNDLE_DIR:${t}>)
+  endforeach()
+endif()
