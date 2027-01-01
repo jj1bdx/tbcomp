@@ -21,14 +21,14 @@ const char *const kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT,
 
 const clap_plugin_descriptor_t kDescriptor = {
     .clap_version = CLAP_VERSION_INIT,
-    .id = "org.k2r.tbcomp",
+    .id = "tokyo.jj1bdx.tbcomp",
     .name = "tbcomp",
-    .vendor = "k2r.org",
+    .vendor = "jj1bdx.tokyo",
     .url = "",
     .manual_url = "",
     .support_url = "",
     .version = "1.0.0",
-    .description = "Stereo compressor",
+    .description = "Compressor using Tisserand-Berviller algorithm",
     .features = kFeatures,
 };
 

@@ -56,7 +56,7 @@ if(APPLE)
                BUNDLE_EXTENSION clap
                MACOSX_BUNDLE_INFO_PLIST
                ${CMAKE_CURRENT_SOURCE_DIR}/src/clap/Info.plist.in
-               MACOSX_BUNDLE_GUI_IDENTIFIER org.k2r.tbcomp
+               MACOSX_BUNDLE_GUI_IDENTIFIER tokyo.jj1bdx.tbcomp
                MACOSX_BUNDLE_BUNDLE_NAME tbcomp
                MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
                MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
@@ -92,6 +92,20 @@ if(APPLE)
                BUNDLE_EXTENSION component
                MACOSX_BUNDLE_INFO_PLIST
                ${CMAKE_CURRENT_SOURCE_DIR}/src/au/Info.plist.in)
+
+  # The signature covers Info.plist, which CMake writes when it
+  # generates the build files. Link again when its sources change, so
+  # that the bundle is also signed again.
+  set_property(
+    TARGET compressor_clap
+    APPEND
+    PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+             ${CMAKE_CURRENT_SOURCE_DIR}/src/clap/Info.plist.in)
+  set_property(
+    TARGET compressor_au
+    APPEND
+    PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+             ${CMAKE_CURRENT_SOURCE_DIR}/src/au/Info.plist.in)
 
   foreach(t compressor_clap compressor_au)
     add_custom_command(

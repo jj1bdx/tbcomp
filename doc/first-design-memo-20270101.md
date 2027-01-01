@@ -164,11 +164,14 @@ supports the standard bypass property instead.
 
 | Identifier | Value |
 | --- | --- |
-| CLAP plugin ID | `org.k2r.tbcomp` |
-| AUv2 bundle identifier | `org.k2r.tbcomp.au` |
-| AUv2 type, subtype, manufacturer | `aufx`, `Tbcp`, `K2ro` |
+| CLAP plugin ID | `tokyo.jj1bdx.tbcomp` |
+| AUv2 bundle identifier | `tokyo.jj1bdx.tbcomp.au` |
+| AUv2 type, subtype, manufacturer | `aufx`, `Tbcp`, `BDXt` |
 
 Saved projects refer to these identifiers, so they must not change.
+
+The vendor part of these identifiers was changed on 2027-01-01, after the tests
+in this memo. Projects saved before the change do not find the renamed plugin.
 
 ## 5. Development
 
