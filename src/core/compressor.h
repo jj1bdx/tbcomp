@@ -116,7 +116,8 @@ public:
     m_smoothed_active = active_target();
   }
 
-  // Real-time safe. Call on the audio thread, between process() calls.
+  // Real-time safe. Call on the audio thread between process() calls, or on
+  // another thread while no audio is running, such as before prepare().
   void set_params(const CompressorParams &p) {
     m_params = p;
     update_coefficients();
