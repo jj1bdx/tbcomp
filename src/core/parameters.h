@@ -21,6 +21,7 @@ enum ParamId {
   kRelease,
   kLink,
   kMakeup,
+  kHold,
   kParamCount
 };
 
@@ -31,9 +32,15 @@ inline constexpr ParamSpec kParamSpecs[kParamCount] = {
     {"Release", Unit::kMilliseconds, 5.0, 2000.0, 100.0},
     {"Stereo Link", Unit::kPercent, 0.0, 100.0, 100.0},
     {"Makeup", Unit::kDecibels, 0.0, 24.0, 0.0},
+    {"Hold", Unit::kMilliseconds, 0.0, 1000.0, 0.0},
 };
 
+// A value that is not finite becomes the default, because std::clamp() returns
+// NaN for NaN.
 inline double clamp_param(int id, double v) {
+  if (!std::isfinite(v)) {
+    return kParamSpecs[id].def;
+  }
   return std::clamp(v, kParamSpecs[id].min, kParamSpecs[id].max);
 }
 
@@ -46,6 +53,7 @@ template <class Get> CompressorParams make_params(Get get) {
   p.release_ms = clamp_param(kRelease, get(kRelease));
   p.link = clamp_param(kLink, get(kLink)) / 100.0;
   p.makeup_db = clamp_param(kMakeup, get(kMakeup));
+  p.hold_ms = clamp_param(kHold, get(kHold));
   return p;
 }
 
