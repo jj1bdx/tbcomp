@@ -28,6 +28,7 @@ target_compile_features(core INTERFACE cxx_std_23)
 
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE core)
+target_compile_options(test_core PRIVATE -Wall -Wextra)
 if(TBCOMP_SANITIZE)
   target_compile_options(test_core PRIVATE -fsanitize=address,undefined
                                            -fno-sanitize-recover=all)

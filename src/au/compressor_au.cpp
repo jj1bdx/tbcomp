@@ -5,7 +5,10 @@
 #include <AudioUnitSDK/AUEffectBase.h>
 #include <dispatch/dispatch.h>
 
+#include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <mutex>
 
@@ -51,6 +54,7 @@ public:
 
   OSStatus Initialize() override {
     AUSDK_Require_noerr(Base::Initialize());
+    m_reset_requested = false; // prepare() also resets
     UpdateCore();
     m_lookahead_ms = SelectedLookahead();
     m_core.prepare(GetSampleRate(), m_lookahead_ms); // allocates the delay line
@@ -70,8 +74,10 @@ public:
   // core handles bypass instead.
   bool ShouldBypassEffect() noexcept AUSDK_RTSAFE override { return false; }
 
+  // Any thread. The audio thread may be using the core, so it does the reset at
+  // the start of the next block.
   OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
-    m_core.reset();
+    m_reset_requested = true;
     return Base::Reset(scope, element);
   }
 
@@ -128,6 +134,28 @@ public:
     return Base::GetProperty(id, scope, element, outData);
   }
 
+  // The base class would call Reset() when bypass is switched off, which clears
+  // the delay line. The core needs no reset, because it also runs in bypass.
+  OSStatus SetProperty(AudioUnitPropertyID id, AudioUnitScope scope,
+                       AudioUnitElement element, const void *data,
+                       UInt32 size) override {
+    if (id == kAudioUnitProperty_BypassEffect &&
+        scope == kAudioUnitScope_Global) {
+      if (size < sizeof(UInt32)) {
+        return kAudioUnitErr_InvalidPropertyValue;
+      }
+      SetBypassEffect(*static_cast<const UInt32 *>(data) != 0);
+      return noErr;
+    }
+    return Base::SetProperty(id, scope, element, data, size);
+  }
+
+  // The variable of the base class is not safe to read on the audio thread.
+  void SetBypassEffect(bool bypass) override {
+    Base::SetBypassEffect(bypass);
+    m_bypass = bypass;
+  }
+
   OSStatus GetParameterInfo(AudioUnitScope scope, AudioUnitParameterID id,
                             AudioUnitParameterInfo &info) override {
     if (scope != kAudioUnitScope_Global) {
@@ -182,16 +210,22 @@ public:
   }
 
   // The base class sets only the parameters that the state contains. A state
-  // from before the Lookahead parameter must give the default.
+  // from before the Lookahead parameter must give the default. NaN marks the
+  // parameter as not set yet; the audio thread then keeps its lookahead. With
+  // the default as the mark, it could change the lookahead and back.
   OSStatus RestoreState(CFPropertyListRef state) override {
     const Float32 before = GetParameter(dsp::kLookahead);
-    Globals()->SetParameter(
-        dsp::kLookahead,
-        static_cast<Float32>(dsp::kParamSpecs[dsp::kLookahead].def));
+    Globals()->SetParameter(dsp::kLookahead,
+                            std::numeric_limits<Float32>::quiet_NaN());
     const OSStatus result = Base::RestoreState(state);
     if (result != noErr) {
       Globals()->SetParameter(dsp::kLookahead, before);
-    } else if (GetParameter(dsp::kLookahead) != before) {
+    } else if (!std::isfinite(GetParameter(dsp::kLookahead))) {
+      Globals()->SetParameter(
+          dsp::kLookahead,
+          static_cast<Float32>(dsp::kParamSpecs[dsp::kLookahead].def));
+    }
+    if (GetParameter(dsp::kLookahead) != before) {
       LatencyChanged();
     }
     return result;
@@ -204,10 +238,15 @@ public:
     if (in.mNumberBuffers != 2 || out.mNumberBuffers != 2) {
       return kAudioUnitErr_FormatNotSupported;
     }
+    if (m_reset_requested.exchange(false)) {
+      m_core.reset();
+    }
     UpdateCore();
     // AUv2 has no call to request a restart, so a new lookahead applies here.
-    if (const double selected = SelectedLookahead();
-        selected != m_lookahead_ms) {
+    // Read the parameter only once: RestoreState() may change it meanwhile.
+    const Float32 value = GetParameter(dsp::kLookahead);
+    if (const double selected = dsp::lookahead_ms(value);
+        std::isfinite(value) && selected != m_lookahead_ms) {
       m_lookahead_ms = selected;
       m_core.set_lookahead(selected);
       dispatch_source_merge_data(m_latency_source, 1);
@@ -225,7 +264,9 @@ public:
 
 private:
   // Lets the main thread find out that the plugin no longer exists. The mutex
-  // is recursive because the host may delete the plugin in PropertyChanged().
+  // is recursive to prevent a deadlock if a listener of the host deletes the
+  // plugin. That is still not safe: the loop over the listeners in
+  // AUBase::PropertyChanged() then goes on with deleted data.
   struct MainThreadLink {
     std::recursive_mutex mutex;
     CompressorAU *au;
@@ -253,6 +294,9 @@ private:
     if (data.inParamID != dsp::kLookahead) {
       return kAudioUnitErr_InvalidProperty;
     }
+    if (data.inString == nullptr) {
+      return kAudioUnitErr_InvalidPropertyValue;
+    }
     for (int i = 0; i < dsp::kLookaheadChoiceCount; ++i) {
       CFStringRef text = CreateLookaheadText(dsp::kLookaheadChoicesMs[i]);
       const bool found = CFEqual(text, data.inString);
@@ -277,7 +321,7 @@ private:
     dsp::CompressorParams p = dsp::make_params([this](int id) -> double {
       return GetParameter(static_cast<AudioUnitParameterID>(id));
     });
-    p.bypass = IsBypassEffect();
+    p.bypass = m_bypass;
     m_core.set_params(p);
   }
 
@@ -299,6 +343,8 @@ private:
 
   dsp::Compressor m_core;
   double m_lookahead_ms = dsp::Compressor::kLookaheadMs; // in use by m_core
+  std::atomic<bool> m_reset_requested = false;
+  std::atomic<bool> m_bypass = false;
   std::shared_ptr<MainThreadLink> m_link{new MainThreadLink{{}, this}};
   dispatch_source_t m_latency_source = nullptr;
 };

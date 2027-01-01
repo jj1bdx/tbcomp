@@ -68,11 +68,12 @@ It becomes zero or negative when the level is far above the target. For this
 reason airspy-fmradion limits the factor to at least 0.1 in its audio AGC and at
 least 0.5 in its IF AGC.
 
-tbcomp uses 0.5, which is -6 dB per sample. A limit lower than about the square
-root of d lets the gain fall too far. With a 0.1 ms attack at 48 kHz, d is 0.104
-and its square root is 0.323. In a simulation of steps of 1 to 80 dB above the
-threshold, a limit of 0.1 gave up to 10 dB of undershoot, and a limit of 0.5
-gave none.
+tbcomp uses 0.5, which is -6 dB per sample. With this limit, the gain does not
+fall too far if d is at most 1/6. With a 0.1 ms attack at 48 kHz, d is 0.104. At
+sample rates below 30 kHz, d would be higher than 1/6 for such a short attack,
+so the core limits it to this value. In a simulation of steps of 1 to 80 dB
+above the threshold, a limit of 0.1 gave up to 10 dB of undershoot, and a limit
+of 0.5 gave none.
 
 ### 2.3 Lookahead and peak hold
 

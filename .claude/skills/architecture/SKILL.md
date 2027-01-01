@@ -59,8 +59,10 @@ is applied outside the loop.
 
 - **Threads:** `prepare()` allocates memory, so never call it on the audio
   thread. `reset()`, `set_params()`, `set_lookahead()`, and `process()` do not
-  allocate, lock, or do I/O. Call `set_params()` and `set_lookahead()` on the
-  audio thread between `process()` calls, or while no audio is running.
+  allocate, lock, or do I/O. Call `reset()`, `set_params()`, and
+  `set_lookahead()` on the audio thread between `process()` calls, or while no
+  audio is running. An AUv2 host may call `Reset()` on any thread, so the wrapper
+  only sets a flag, and `ProcessBufferLists()` calls `reset()`.
 - **Latency:** the delay is the lookahead, and its length in samples depends on
   the sample rate. CLAP reports it in samples and AUv2 in seconds.
 - **Lookahead:** it is a parameter, but not a field of `CompressorParams`, because
@@ -73,7 +75,8 @@ is applied outside the loop.
   thread.
 - **Bypass:** the core handles it and keeps the delay. CLAP uses a parameter (ID
   1000). AUv2 uses the host's bypass property, and `ShouldBypassEffect()` returns
-  false so that the base class does not skip the delay.
+  false so that the base class does not skip the delay. `SetProperty()` handles
+  the property itself, because the base class would also reset the plugin.
 - **Invalid values:** the checks with `std::isfinite()` must stay. They are the
   reason for the rule against `-ffast-math` in `CLAUDE.md`.
 - **Parameter IDs:** the index in `kParamSpecs` is the ID in both formats. Only

@@ -86,9 +86,15 @@ public:
 
   // Lowest gain ratio from one sample to the next (-6 dB). The loop uses a
   // first-order approximation of exp(), which becomes zero or negative for
-  // large overshoots. A limit below the square root of the attack rate lets the
-  // gain fall too far; that rate is 0.11 for 0.1 ms at 44.1 kHz.
+  // large overshoots.
   static constexpr double kMinRatio = 0.5;
+
+  // Highest attack rate d for which this limit does not let the gain fall too
+  // far (1/6). The limit takes effect at y * y = 1 + (1 - kMinRatio) / d, and
+  // kMinRatio * y must then be at least 1. The rate is higher only for attacks
+  // near 0.1 ms at sample rates below 30 kHz.
+  static constexpr double kMaxAttackRate =
+      kMinRatio * kMinRatio / (1.0 + kMinRatio);
 
   static int lookahead_samples(double sample_rate, double ms = kLookaheadMs) {
     return static_cast<int>(std::lround(ms * 0.001 * sample_rate));
@@ -131,7 +137,8 @@ public:
   // How far the output is behind the input. Wrappers report this to the host.
   int latency_samples() const { return m_lookahead_samples; }
 
-  // Real-time safe.
+  // Real-time safe. Call on the audio thread between process() calls, or while
+  // no audio is running.
   void reset() {
     for (int ch = 0; ch < kChannels; ++ch) {
       std::fill(m_delay[ch].begin(), m_delay[ch].end(), 0.0f);
@@ -252,7 +259,7 @@ private:
     return 1.0 / (2.0 * ms * 0.001 * m_sample_rate);
   }
   void update_coefficients() {
-    m_attack_rate = loop_rate(m_params.attack_ms);
+    m_attack_rate = std::min(loop_rate(m_params.attack_ms), kMaxAttackRate);
     m_release_rate = loop_rate(m_params.release_ms);
     m_fade_coef = 1.0 - std::exp(-1.0 / (0.010 * m_sample_rate));
     m_inverse_threshold = std::pow(10.0, -m_params.threshold_db / 20.0);

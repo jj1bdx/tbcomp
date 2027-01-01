@@ -262,7 +262,7 @@ static void test_release() {
 // Without a high enough limit on the gain ratio, short attacks undershoot.
 static void test_undershoot() {
   double worst = 0.0;
-  for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+  for (double rate : {8000.0, 22050.0, 44100.0, 48000.0, 96000.0, 192000.0}) {
     for (double attack : {0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 10.0}) {
       for (double over = 1.0; over <= 80.0; over += 0.5) {
         Setup s = kLoopOnly;
